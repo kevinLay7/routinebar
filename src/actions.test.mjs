@@ -27,7 +27,8 @@ esac
 chmodSync(fake, 0o755);
 process.env.ROUTINEBAR_GH = fake;
 
-const { parseKey, listActions, contextFor, ACTIONS, parseInput } = await import("./actions.mjs");
+const { parseKey, listActions, contextFor, ACTIONS, parseInput, parseFollowUp, followUpPrompt, followUp } = await import("./actions.mjs");
+const { PR_RULES } = await import("./editor.mjs");
 const store = await import("./store.mjs");
 
 const routine = { id: "r1", t3: { provider: "claudeAgent", model: "claude-haiku-4-5", runtimeMode: "approval-required" } };
@@ -46,10 +47,10 @@ test("key parser", () => {
 test("applicable actions per item, primary marked with *", async () => {
   const ids = async (item, mine) => (await listActions(item, { routine, ref: parseKey(item.key), mine })).map((a) => (a.primary ? `${a.id}*` : a.id));
   const url = "https://example.com/x";
-  assert.deepEqual(await ids({ key: "pr:acme/app#1", kind: "needs_you", url }, true), ["merge*", "address-comments", "open", "rerun-checks", "move-to-t3"]);
-  assert.deepEqual(await ids({ key: "pr:acme/app#2", kind: "code", url }, true), ["merge", "address-comments*", "open", "rerun-checks", "move-to-t3"]);
-  assert.deepEqual(await ids({ key: "pr:acme/app#3", kind: "needs_you", url }, false), ["review-in-t3*", "address-comments", "open", "approve", "rerun-checks", "move-to-t3"]);
-  assert.deepEqual(await ids({ key: "pr:acme/app#4", kind: "needs_you", url }, null), ["address-comments", "open*", "rerun-checks", "move-to-t3"]);
+  assert.deepEqual(await ids({ key: "pr:acme/app#1", kind: "needs_you", url: "https://github.com/acme/app/pull/1" }, true), ["merge*", "address-comments", "open", "rerun-checks", "move-to-t3"]);
+  assert.deepEqual(await ids({ key: "pr:acme/app#2", kind: "code", url: "https://github.com/acme/app/pull/2" }, true), ["merge", "address-comments*", "open", "rerun-checks", "move-to-t3"]);
+  assert.deepEqual(await ids({ key: "pr:acme/app#3", kind: "needs_you", url: "https://github.com/acme/app/pull/3" }, false), ["review-in-t3*", "address-comments", "open", "approve", "rerun-checks", "move-to-t3"]);
+  assert.deepEqual(await ids({ key: "pr:acme/app#4", kind: "needs_you", url: "https://github.com/acme/app/pull/4" }, null), ["address-comments", "open*", "rerun-checks", "move-to-t3"]);
   assert.deepEqual(await ids({ key: "jira:SOF-42", kind: "code", url }, null), ["start-in-t3*", "open", "move-to-t3"]);
   assert.deepEqual(await ids({ key: "misc", kind: "needs_you" }, null), ["move-to-t3"]);
   const noRepo = await listActions({ key: "misc", kind: "needs_you" }, { routine, ref: parseKey("misc"), mine: null });
@@ -67,17 +68,16 @@ test("waiting PRs do not ask for review or make merge the primary action", async
   assert.equal(review.find(a => a.primary)?.id, "review-in-t3");
 });
 
-test("merge runs gh pr merge with the default method, and blocks draft or closed PRs", async () => {
-  const item = { key: "pr:acme/app#12", kind: "needs_you", title: "Feat" };
+test("merge always squashes, and blocks draft or closed PRs", async () => {
+  const item = { key: "pr:acme/app#12", kind: "needs_you", title: "Feat", url: "https://github.com/acme/app/pull/12" };
   const ctx = await contextFor(item, routine);
   assert.equal(ctx.mine, true);
   pr("OPEN", false);
   const preview = await ACTIONS.merge.confirm(item, ctx);
-  assert.deepEqual([preview.checks, preview.methods, preview.method, preview.blocked], [{ passed: 1, failed: 1, pending: 1 }, ["squash", "rebase"], "squash", null]);
+  assert.deepEqual([preview.checks, preview.blocked], [{ passed: 1, failed: 1, pending: 1 }, null]);
   rmSync(log, { force: true });
-  assert.deepEqual(await ACTIONS.merge.run(item, ctx, {}), { message: "Merged with squash" });
+  assert.deepEqual(await ACTIONS.merge.run(item, ctx, {}), { message: "Squashed and merged" });
   assert.equal(ghCalls().at(-1), "pr merge 12 -R acme/app --squash");
-  await assert.rejects(ACTIONS.merge.run(item, ctx, { method: "merge" }), { message: "acme/app does not allow merge merges" });
 
   for (const [state, draft, why] of [["OPEN", true, "Not merged: the PR is a draft"], ["CLOSED", false, "Not merged: the PR is closed"]]) {
     pr(state, draft);
@@ -89,9 +89,39 @@ test("merge runs gh pr merge with the default method, and blocks draft or closed
 
 test("rerun-checks reruns each failed Actions run once", async () => {
   rmSync(log, { force: true });
-  const item = { key: "pr:acme/app#12", kind: "code", title: "Feat" };
+  const item = { key: "pr:acme/app#12", kind: "code", title: "Feat", url: "https://github.com/acme/app/pull/12" };
   assert.deepEqual(await ACTIONS["rerun-checks"].run(item, { routine, ref: parseKey(item.key) }, {}), { message: "Re-running 1 failed run" });
   assert.deepEqual(ghCalls(), ["pr checks 12 -R acme/app --json bucket,link", "run rerun 555 --failed -R acme/app"]);
+});
+
+test("Bitbucket PRs open Azure builds and never invoke GitHub actions", async () => {
+  rmSync(log, { force: true });
+  const build = "https://dev.azure.com/tommycarwash/project/_build/results?buildId=16067";
+  const item = { key: "pr:tommycarwash/backend#1176", title: "Fix Test build", kind: "needs_you", attention: "action", url: "https://bitbucket.org/tommycarwash/backend/pull-requests/1176", details: { links: [{ label: "Build 16067", url: build }] } };
+  const ctx = await contextFor(item, routine);
+  assert.equal(ctx.mine, null);
+  const actions = await listActions(item, ctx);
+  assert.equal(actions.some(a => ["rerun-checks", "merge", "approve", "review-in-t3"].includes(a.id)), false);
+  assert.equal(actions.find(a => a.id === "open-build").href, build);
+  await assert.rejects(ACTIONS["rerun-checks"].run(item, ctx, {}), /GitHub Actions only/);
+  assert.deepEqual(ghCalls(), []);
+  const created = [];
+  await ACTIONS["address-comments"].run(item, { ...ctx, createThread: async args => { created.push(args); return { threadId: "bb", url: "t3-thread://bb" }; } }, { repoPath: dir });
+  assert.ok(created[0].prompt.includes(build));
+  assert.ok(created[0].prompt.includes("Bitbucket use TWG"));
+  assert.equal(created[0].prompt.includes("gh pr"), false);
+});
+
+test("unknown PR hosts do not offer GitHub mutations", async () => {
+  for (const url of [undefined, "https://example.com/x", "https://github.com.evil.test/acme/app/pull/12"]) {
+    rmSync(log, { force: true });
+    const item = { key: "pr:acme/app#12", title: "Unknown host", kind: "needs_you", url };
+    const ctx = await contextFor(item, routine);
+    assert.equal(ctx.mine, null);
+    const actions = await listActions(item, { ...ctx, mine: true });
+    assert.equal(actions.some(a => ["rerun-checks", "merge", "approve"].includes(a.id)), false);
+    assert.deepEqual(ghCalls(), []);
+  }
 });
 
 test("T3 actions create one thread per item and reuse it through seen.json", async () => {
@@ -114,8 +144,42 @@ test("T3 actions create one thread per item and reuse it through seen.json", asy
 
 test("input validation", () => {
   assert.deepEqual(parseInput(undefined), {});
-  assert.deepEqual(parseInput({ method: "rebase" }), { method: "rebase" });
-  assert.throws(() => parseInput({ method: "yolo" }), { message: "method must be one of squash, merge, rebase" });
+  assert.throws(() => parseInput({ method: "rebase" }), { message: "unknown input method" });
   assert.throws(() => parseInput({ repoPath: dir }), { message: "repoPath must be an absolute path to an existing git repo" });
   assert.throws(() => parseInput({ force: true }), { message: "unknown input force" });
+});
+
+const decision = { key: "jira:SOF-1040", title: "SOF-1040 Slow coupon lookups", headline: "Approve the prod index fix", nextStep: "Approve and schedule", details: { problem: "Lookups are slow", options: [{ label: "Ship PR 1166", detail: "and drop the unused index", recommended: true }, { label: "Drop the index now" }] } };
+
+test("follow-up input is validated against the item's options", () => {
+  assert.deepEqual(parseFollowUp({ option: "Drop the index now" }, decision), { choice: { label: "Drop the index now" }, instructions: "", agent: "thread" });
+  assert.equal(parseFollowUp({ instructions: "  wait for Monday ", agent: "codex" }, decision).instructions, "wait for Monday");
+  assert.throws(() => parseFollowUp({ option: "Something invented" }, decision), /one of this item's options/);
+  assert.throws(() => parseFollowUp({ instructions: "   " }, decision), /Pick an option/);
+  assert.throws(() => parseFollowUp({ option: "Ship PR 1166", agent: "gpt" }, decision), /agent must be/);
+  assert.throws(() => parseFollowUp({ option: "Ship PR 1166", extra: 1 }, decision), /unknown input extra/);
+});
+
+test("a new thread's prompt carries the item context and the choice", () => {
+  const prompt = followUpPrompt(decision, { choice: decision.details.options[0], instructions: "Do it off-hours" }, { url: "t3-thread://v1/old" });
+  for (const part of ["Approve the prod index fix", "Problem:\nLookups are slow", "- Ship PR 1166 (recommended): and drop the unused index", "t3-thread://v1/old", "I chose: Ship PR 1166\nand drop the unused index", "Additional instructions: Do it off-hours"]) assert.ok(prompt.includes(part), part);
+});
+
+test("follow-up continues the T3 thread, or starts a new one with the chosen agent", async () => {
+  const sent = [], created = [];
+  const deps = { sendMessage: async (m) => sent.push(m), createThread: async (t) => (created.push(t), { threadId: "new", url: "t3-thread://v1/new" }), settings: { codexModel: "gpt-x", taskPermissions: "auto" } };
+  const ctx = { routine: { ...routine, cwd: dir }, ref: { type: "jira", issue: "SOF-1040" }, thread: { threadId: "old", url: "t3-thread://v1/old" } };
+  const input = { choice: decision.details.options[1], instructions: "", agent: "thread" };
+  assert.equal((await followUp(decision, ctx, input, deps)).threadUrl, "t3-thread://v1/old");
+  assert.deepEqual(sent, [{ threadId: "old", text: "I chose: Drop the index now\n\nCarry out this option.\n\n" + PR_RULES }]);
+  assert.equal(created.length, 0);
+
+  const res = await followUp(decision, ctx, { ...input, agent: "codex" }, deps);
+  assert.equal(res.threadUrl, "t3-thread://v1/new");
+  assert.deepEqual(created[0].t3, { provider: "codex", model: "gpt-x", runtimeMode: "auto" });
+  assert.equal(created[0].cwd, dir);
+  assert.equal(store.seen()["r1:jira:SOF-1040"].threadId, "new");
+
+  await followUp(decision, { ...ctx, thread: { threadId: "s", url: "#sessions/s" } }, input, deps);
+  assert.deepEqual(created[1].t3, routine.t3);
 });

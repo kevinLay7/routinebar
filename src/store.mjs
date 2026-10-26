@@ -17,6 +17,7 @@ function write(file, value) {
 const ROUTINES = join(HOME, "routines.json");
 const SEEN = join(HOME, "seen.json");
 const DISMISSED = join(HOME, "dismissed.json");
+const FOLLOWUPS = join(HOME, "followups.json");
 
 export const hasRoutines = () => existsSync(ROUTINES);
 export const routines = () => read(ROUTINES, []);
@@ -36,6 +37,9 @@ export function markSeen(id, record) {
 export const dismissed = () => read(DISMISSED, {});
 export const saveDismissed = (map) => write(DISMISSED, map);
 export const dismiss = (id, value) => saveDismissed({ ...dismissed(), [id]: value });
+
+export const followUps = () => read(FOLLOWUPS, {});
+export const saveFollowUp = (id, record) => write(FOLLOWUPS, { ...followUps(), [id]: record });
 
 export const saveRun = (run) => write(join(RUNS, run.id + ".json"), run);
 export const run = (id) => read(join(RUNS, id + ".json"), null);

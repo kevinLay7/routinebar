@@ -61,3 +61,43 @@ test("a dismissed waiting PR returns when it becomes the user's review or action
     assert.equal(inboxRuns([run("2", "reviews", "needs_input", [{ ...waiting, attention }])], dismissed)[0].items.length, 1);
   }
 });
+
+test("findThread prefers this routine's thread, then another routine's, then T3 threads", async () => {
+  const { findThread } = await import("./inbox.mjs");
+  const seen = { "a:jira:SOF-1": { threadId: "t1", url: "u1" }, "b:jira:SOF-2": { threadId: "t2", url: "u2" } };
+  const t3 = [
+    { id: "a7348e01-0000", title: "Deploy fix", pr: null },
+    { id: "bbbb0000-0000", title: "Review", pr: { repository: "Acme/Store", number: 512 } },
+    { id: "cccc0000-0000", title: "std-9: coupon lookup", pr: null },
+  ];
+  assert.deepEqual(findThread("a", { key: "jira:SOF-1" }, seen, t3), { threadId: "t1", url: "u1", own: true });
+  assert.deepEqual(findThread("a", { key: "jira:SOF-2" }, seen, t3), { threadId: "t2", url: "u2" });
+  assert.equal(findThread("a", { key: "jira:SOF-3", waitingOn: "CI / T3 thread a7348e01" }, seen, t3).threadId, "a7348e01-0000");
+  assert.equal(findThread("a", { key: "pr:acme/store#512" }, seen, t3).threadId, "bbbb0000-0000");
+  assert.deepEqual(findThread("a", { key: "jira:STD-9" }, seen, t3), { threadId: "cccc0000-0000", url: "t3-thread://v1/cccc0000-0000", title: "std-9: coupon lookup" });
+  assert.equal(findThread("a", { key: "jira:STD-99" }, seen, t3), null);
+});
+
+const jira = (n, extra = {}) => ({ key: `jira:SOF-${n}`, title: `SOF-${n}`, kind: "needs_you", attention: "action", nextStep: "Decide", ...extra });
+
+test("open items from an earlier run stay until a newer run re-reports, resolves, or the user dismisses them", () => {
+  const now = Date.parse("2026-10-19T16:00Z");
+  const runs = [
+    run("2026-10-19T15:30Z", "sof", "needs_input", [jira(2, { title: "SOF-2 reworded" }), jira(9)], { resolved: ["jira:SOF-3"] }),
+    run("2026-10-19T15:17Z", "sof", "needs_input", [jira(1), jira(2), jira(3), { ...jira(4), kind: "fyi" }]),
+  ];
+  const entries = inboxRuns(runs, {}, now);
+  assert.deepEqual(titles(entries), [["2026-10-19T15:30Z", "needs_input", ["SOF-2 reworded", "SOF-9"]], ["2026-10-19T15:17Z", "needs_input", ["SOF-1"]]]);
+  assert.equal(entries[1].carried, true);
+  assert.deepEqual(titles(inboxRuns(runs, { "sof:jira:SOF-1": fingerprint(jira(1)) }, now)), [["2026-10-19T15:30Z", "needs_input", ["SOF-2 reworded", "SOF-9"]]]);
+});
+
+test("carried items expire after CARRY_DAYS and a newer fyi report retires them", () => {
+  const runs = [run("2026-10-19T15:30Z", "sof", "done", [{ ...jira(1), kind: "fyi" }]), run("2026-10-18T10:00Z", "sof", "done", [jira(1), jira(2)]), run("2026-09-01T10:00Z", "sof", "done", [jira(3)])];
+  assert.deepEqual(titles(inboxRuns(runs, {}, Date.parse("2026-10-19T16:00Z"))), [["2026-10-18T10:00Z", "done", ["SOF-2"]]]);
+});
+
+test("only PR and Jira items carry forward, since free-form keys drift between runs", () => {
+  const runs = [run("2026-10-19T15:30Z", "sof", "done", []), run("2026-10-19T15:00Z", "sof", "done", [jira(1), { ...jira(2), key: "ops:dbx-reader-creds" }])];
+  assert.deepEqual(titles(inboxRuns(runs, {}, Date.parse("2026-10-19T16:00Z"))), [["2026-10-19T15:00Z", "done", ["SOF-1"]]]);
+});

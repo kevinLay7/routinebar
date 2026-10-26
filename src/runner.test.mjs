@@ -19,6 +19,10 @@ test("agent output preserves who acts next and rejects incomplete waiting items"
   assert.throws(() => parseOutput(output({ ...item, waitingOn: "" })), /needs waitingOn/);
   assert.throws(() => parseOutput(output({ ...item, nextStep: null })), /needs nextStep/);
   assert.throws(() => parseOutput(output({ ...item, kind: "code" })), /cannot start code while waiting/);
+  const action = { ...item, attention: "action", ask: "approve", headline: "Approve the index fix", risk: "Prod" };
+  delete action.waitingOn;
+  assert.deepEqual(parseOutput(output(action)).items, [action]);
+  assert.throws(() => parseOutput(output({ ...action, ask: "ponder" })), /invalid ask/);
 });
 
 // A scripted agent: each phase returns the next canned reply and the calls are recorded.
@@ -122,4 +126,28 @@ test("an empty successful cache check completes without starting an agent", asyn
   assert.deepEqual(saved.items, []);
   assert.equal(saved.teamsCache.messageCount, 1);
   assert.match(saved.summary, /does not prove complete live coverage/);
+});
+
+test("details keep their well-formed parts and never fail the run", async () => {
+  const { parseDetails } = await import("./runner.mjs");
+  assert.deepEqual(parseDetails({
+    problem: "Coupon lookups time out", cause: "", context: 4, solution: "Rebuild the index",
+    options: [{ label: "Rebuild", recommended: true, detail: "5 min lock" }, { detail: "no label" }, { label: "Rewrite query", recommended: "yes" }],
+    links: [{ label: "PR", url: "https://example.com/pr/1" }, { label: "bad", url: "javascript:alert(1)" }],
+  }), {
+    problem: "Coupon lookups time out", solution: "Rebuild the index",
+    options: [{ label: "Rebuild", detail: "5 min lock", recommended: true }, { label: "Rewrite query" }],
+    links: [{ label: "PR", url: "https://example.com/pr/1" }],
+  });
+  assert.equal(parseDetails("text"), undefined);
+  assert.equal(parseDetails({ links: [] }), undefined);
+  const out = parseOutput('```json\n' + JSON.stringify({ status: "done", summary: "s", items: [{ key: "jira:SOF-1", title: "t", kind: "needs_you", details: { problem: "p" } }] }) + '\n```');
+  assert.deepEqual(out.items[0].details, { problem: "p" });
+});
+
+test("resolved keys are canonicalized and never include a key the run still reports", () => {
+  const output = (o) => '```json\n' + JSON.stringify({ status: "done", summary: "s", items: [{ key: "jira:SOF-1", title: "t", kind: "fyi" }], ...o }) + '\n```';
+  assert.deepEqual(parseOutput(output({ resolved: ["ticket SOF-2", "jira:SOF-1", "jira:SOF-2"] })).resolved, ["jira:SOF-2"]);
+  assert.equal(parseOutput(output({})).resolved, undefined);
+  assert.throws(() => parseOutput(output({ resolved: "jira:SOF-2" })), /resolved must be/);
 });

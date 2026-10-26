@@ -41,7 +41,7 @@ def normalize_message(message, chat_id, self_id):
     if message.get('conversationId') != chat_id or message.get('type') != 'Message':
         return None
     deletion = message.get('deletionInfo')
-    if isinstance(deletion, dict) or message.get('state') != 1 or message.get('messageType') in ('ThreadActivity/Delete', 'Event/MessageDeleted'):
+    if isinstance(deletion, dict) or message.get('state') != 1 or str(message.get('messageType', '')).startswith(('ThreadActivity/', 'Event/')):
         return None
     content = message.get('content')
     if isinstance(content, bytes):

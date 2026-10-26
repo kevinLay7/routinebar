@@ -3,6 +3,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { parseCron } from "./cron.mjs";
+import { settings } from "./settings.mjs";
 
 const PROJECTS = join(homedir(), "Projects");
 const DOW = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6 };
@@ -78,6 +79,8 @@ export function parseCodexToml(text) {
 const readText = (file) => (existsSync(file) ? readFileSync(file, "utf8") : null);
 const subdirs = (dir) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name) : []);
 
+export const localRepos = () => subdirs(PROJECTS).map((d) => join(PROJECTS, d)).filter((p) => existsSync(join(p, ".git")));
+
 export function localClone(url) {
   const name = basename(url).replace(/\.git$/, "").toLowerCase();
   const hit = subdirs(PROJECTS).find((d) => d.toLowerCase() === name);
@@ -127,7 +130,7 @@ async function claudeCloud() {
       schedule: local ?? t.cron_expression,
       sourceSchedule: `${t.cron_expression} (UTC)`,
       agent: "claude",
-      model: t.derived_state?.model || "opus",
+      model: t.derived_state?.model || settings().scheduledClaudeModel,
       cwd: cwd ?? PROJECTS,
       notes,
     };
@@ -149,7 +152,7 @@ function claudeDesktop() {
         schedule: null,
         sourceSchedule: "",
         agent: "claude",
-        model: "opus",
+        model: settings().scheduledClaudeModel,
         cwd: PROJECTS,
         notes: [...(front.description ? [`Description: ${front.description}`] : []), "Schedule not found; set one before turning it on"],
       },

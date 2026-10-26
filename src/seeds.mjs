@@ -4,9 +4,9 @@ import { join } from "node:path";
 const base = {
   enabled: false,
   agent: "claude",
-  model: "opus",
+  model: "claude-haiku-5-5",
   cwd: join(homedir(), "Projects"),
-  t3: { provider: "claudeAgent", model: "claude-opus-5-5", runtimeMode: "approval-required" },
+  t3: { provider: "claudeAgent", model: "claude-sonnet-5-5", runtimeMode: "approval-required" },
 };
 
 export const seeds = [
@@ -29,8 +29,8 @@ Use status "done" if there are no PRs, otherwise "needs_input".`,
     prompt: `List my open pull requests: \`gh search prs --author=@me --state=open --json repository,number,title,url\`.
 For each, check review comments since the last push and check status (\`gh pr view <n> -R <owner/repo> --json reviews,comments,statusCheckRollup,reviewDecision,headRefName\`).
 - New unaddressed review comments or failing checks: emit a "code" item with key "pr:<owner/repo>#<n>", title, url, repoPath set to a local clone if one exists under ~/Projects (match the git remote), and threadPrompt telling the thread to check out the PR branch, address the review comments or fix the failing checks, run the tests, and push.
-- Approved with all checks green: emit a "needs_you" item with the same key format, note "ready to merge".
-Never merge anything. Skip PRs with nothing to do.
+- Required reviewers approved and finished testing, with current-head checks green: emit a "code" item with the same key format and a completion threadPrompt to follow the shared PR lifecycle policy: rebase onto current origin/master in an isolated worktree, validate the resulting head and review/testing evidence, squash merge when all gates are met, and synchronize any corresponding Jira tickets.
+This checking session never edits code or merges directly. Reuse tracked workers without duplicate handoffs. Reconcile tracked/recently merged own PRs for ticket status as well. Skip PRs with nothing to do.
 Use status "done" when there are no items.`,
   },
   {

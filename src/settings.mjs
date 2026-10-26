@@ -6,8 +6,8 @@ export const EDITORS = { t3: 'T3', vscode: 'VS Code', cursor: 'Cursor', terminal
 export const DEFAULT_SETTINGS = {
   editor: 't3', t3AppPath: '', defaultAgent: 'claude',
   claudeCommand: 'claude', codexCommand: 'codex',
-  claudeModel: 'claude-opus-5-5', codexModel: 'gpt-6.1-sol',
-  taskPermissions: 'approval-required', scheduledPermissions: 'full-access',
+  claudeModel: 'claude-sonnet-5-5', scheduledClaudeModel: 'claude-haiku-5-5', codexModel: 'gpt-6.1-sol',
+  taskPermissions: 'auto', scheduledPermissions: 'full-access',
   desktopNotifications: true, notificationMode: 'attention',
 };
 const file = join(HOME, 'settings.json');
@@ -18,11 +18,11 @@ export function validateSettings(raw) {
   const s = { ...DEFAULT_SETTINGS, ...raw };
   const oneOf = (k, values) => { if (!values.includes(s[k])) throw new Error(`${k} must be one of ${values.join(', ')}`); };
   oneOf('editor', Object.keys(EDITORS)); oneOf('defaultAgent', ['claude', 'codex']);
-  oneOf('taskPermissions', ['approval-required', 'auto-accept-edits', 'full-access']);
+  oneOf('taskPermissions', ['approval-required', 'auto-accept-edits', 'auto', 'full-access']);
   oneOf('scheduledPermissions', ['read-only', 'full-access']);
   oneOf('notificationMode', ['attention', 'all']);
   if (typeof s.desktopNotifications !== 'boolean') throw new Error('desktopNotifications must be a boolean');
-  for (const k of ['claudeCommand', 'codexCommand', 'claudeModel', 'codexModel', 't3AppPath']) {
+  for (const k of ['claudeCommand', 'codexCommand', 'claudeModel', 'scheduledClaudeModel', 'codexModel', 't3AppPath']) {
     if (typeof s[k] !== 'string' || /[\0\r\n]/.test(s[k])) throw new Error(`${k} must be a single line of text`);
     s[k] = s[k].trim();
     if (k !== 't3AppPath' && !s[k]) throw new Error(`${k} is required`);

@@ -9,6 +9,8 @@ import { canonicalKey, openItems, isDismissed } from "./inbox.mjs";
 import { notify, notificationFor } from "./notifications.mjs";
 import { teamsPrompt } from "./teams.mjs";
 import { readMacTeams } from "./teams-desktop.mjs";
+import { ASKS } from "../public/inbox-model.mjs";
+import { ledger, memoryPrompt } from "./ledger.mjs";
 
 const lastJsonLine = (text) => JSON.parse(text.trim().split("\n").findLast((l) => l.startsWith("{")) ?? "null");
 const snapshotArgs = r => r.teams ? ["--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--tools", "", "--disable-slash-commands"] : [];
@@ -43,10 +45,13 @@ export const AGENTS = {
 const CONTRACT = `
 
 When you finish, end your reply with a fenced \`\`\`json block containing exactly:
-{"status": "done" | "needs_input", "summary": string, "items": Item[]}
-Item is {"key": string, "title": string, "url"?: string, "kind": "needs_you" | "code" | "fyi", "attention": "review" | "action" | "waiting", "nextStep": string, "waitingOn"?: string, "note"?: string, "repoPath"?: string, "threadPrompt"?: string}.
-key is a stable id such as "pr:owner/repo#123" or "jira:SOF-42". "code" items get a coding-agent thread in repoPath (absolute path of a local clone) seeded with threadPrompt.
+{"status": "done" | "needs_input", "summary": string, "items": Item[], "resolved"?: string[]}
+Item is {"key": string, "title": string, "url"?: string, "kind": "needs_you" | "code" | "fyi", "attention": "review" | "action" | "waiting", "nextStep": string, "ask"?: "decide" | "approve" | "continue" | "do", "headline"?: string, "risk"?: string, "waitingOn"?: string, "note"?: string, "repoPath"?: string, "threadPrompt"?: string, "escalationReason"?: string, "details"?: Details}.
+Details is {"problem": string, "cause"?: string, "context"?: string, "solution"?: string, "options"?: {"label": string, "detail"?: string, "recommended"?: boolean}[], "links"?: {"label": string, "url": string}[]}.
+resolved lists the keys of already-tracked items that are now finished or no longer apply. key is a stable id such as "pr:owner/repo#123" or "jira:SOF-42". "code" items get a coding-agent thread in repoPath (absolute path of a local clone) seeded with threadPrompt. Haiku handles checking and triage; ordinary implementation uses Sonnet. For a task requiring deeper reasoning (such as an ambiguous root cause, complex architecture, or difficult correctness analysis), include escalationReason explaining specifically why Sonnet is insufficient; that task gets Opus 5.5. Omit escalationReason for routine checks and straightforward fixes. A complex investigation can be handed off as a code item even if it may produce no code changes.
 For every item, identify whose turn it is from the actual review and discussion. Use attention "review" only when the user needs to review a PR now; "action" for a decision, fix, merge, or follow-up the user must do; "waiting" when another person or a check must act first. A PR with changes already requested is waiting on its author unless a new revision needs the user's review. A user's own PR awaiting approval is waiting, not a review task for the user. Do not turn a missing approval into a request to bypass it. nextStep is a short, concrete instruction or the condition that will unblock the item. For waiting items, include waitingOn (person or check) and keep kind "needs_you" so they remain tracked; do not use kind "code" or open a thread for waiting work. If the owner or next step is unclear, use "action" and say what needs clarification instead of guessing.
+For "action" items, set ask: "decide" when the user must choose between options, "approve" when prepared work needs sign-off before it runs (a data fix, production change, refund, or credit), "continue" when the user resumes their own work in progress, and "do" otherwise. headline is the ask itself in under 70 characters, phrased as the question or action, without the ticket id. Set risk to a one- or two-word label such as "Prod", "Money", or "Security" only when the item touches production, customer money, or security; omit it otherwise.
+Give every needs_you and code item details so the user can act without opening anything else: problem is what is wrong or being asked, in plain sentences; cause is the root cause or why it happened, when known; context is the evidence you found (affected records, counts, dates, who said what); solution is the proposed fix or prepared work and what it changes; options lists the choices when ask is "decide" or "approve", with one marked recommended; links are the tickets, PRs, threads, dashboards, or docs you used. Use short paragraphs or "- " lists, no markdown headings. Omit fields you have nothing for rather than guessing.
 Use "needs_input" when anything needs the user.`;
 const repairPrompt = (reason) => `Your reply did not end with a valid \`\`\`json block (${reason}).${CONTRACT}\n\nReply with only the json block summarizing the work you just did.`;
 
@@ -72,6 +77,19 @@ function finish(run, state, patch) {
   });
 }
 
+const str = (v) => (typeof v === "string" && v.trim() ? v : undefined);
+// Details only enrich the inbox, so malformed parts are dropped instead of failing the run.
+export function parseDetails(d) {
+  if (!d || typeof d !== "object" || Array.isArray(d)) return undefined;
+  const out = {};
+  for (const f of ["problem", "cause", "context", "solution"]) if (str(d[f])) out[f] = d[f];
+  const options = Array.isArray(d.options) ? d.options.filter((o) => str(o?.label)).map((o) => ({ label: o.label, ...(str(o.detail) && { detail: o.detail }), ...(o.recommended === true && { recommended: true }) })) : [];
+  if (options.length) out.options = options;
+  const links = Array.isArray(d.links) ? d.links.filter((l) => str(l?.label) && /^https?:\/\//.test(l?.url ?? "")).map((l) => ({ label: l.label, url: l.url })) : [];
+  if (links.length) out.links = links;
+  return Object.keys(out).length ? out : undefined;
+}
+
 export function parseOutput(text) {
   const blocks = [...String(text).matchAll(/```json[^\n]*\n([\s\S]*?)```/g)];
   if (!blocks.length) throw new Error("no ```json block in output");
@@ -89,11 +107,17 @@ export function parseOutput(text) {
     if (it.attention !== undefined && (typeof it.nextStep !== "string" || !it.nextStep.trim())) throw new Error(`item ${i} needs nextStep`);
     if (it.attention === "waiting" && (typeof it.waitingOn !== "string" || !it.waitingOn.trim())) throw new Error(`item ${i} needs waitingOn`);
     if (it.attention === "waiting" && it.kind === "code") throw new Error(`item ${i} cannot start code while waiting`);
-    for (const f of ["url", "note", "repoPath", "threadPrompt", "attention", "nextStep", "waitingOn"]) if (typeof it[f] === "string") item[f] = it[f];
+    if (it.ask !== undefined && !ASKS.includes(it.ask)) throw new Error(`item ${i} has invalid ask`);
+    for (const f of ["url", "note", "repoPath", "threadPrompt", "attention", "nextStep", "ask", "headline", "risk", "waitingOn"]) if (typeof it[f] === "string") item[f] = it[f];
+    if (str(it.escalationReason)) item.escalationReason = it.escalationReason.trim();
+    const details = parseDetails(it.details);
+    if (details) item.details = details;
     item.key = canonicalKey(item);
     if (!items.has(item.key)) items.set(item.key, item);
   });
-  return { status: out.status, summary: out.summary, items: [...items.values()] };
+  if (out.resolved !== undefined && (!Array.isArray(out.resolved) || out.resolved.some((k) => typeof k !== "string" || !k))) throw new Error("resolved must be an array of keys");
+  const resolved = [...new Set((out.resolved ?? []).map((key) => canonicalKey({ key })))].filter((k) => !items.has(k));
+  return { status: out.status, summary: out.summary, items: [...items.values()], ...(resolved.length && { resolved }) };
 }
 
 // The agent runs in its own process group with output going straight to files, so it outlives a server
@@ -158,7 +182,7 @@ async function linkThreads(routine, items) {
       continue;
     }
     try {
-      const t = await createThread({ cwd: item.repoPath ?? routine.cwd, title: item.title, prompt: item.threadPrompt ?? item.title, t3: routine.t3 });
+      const t = await createThread({ cwd: item.repoPath ?? routine.cwd, title: item.title, prompt: item.threadPrompt ?? item.title, t3: routine.t3, escalationReason: item.escalationReason });
       store.markSeen(id, { ...t, createdAt: new Date().toISOString() });
       threads.push({ key: item.key, ...t, reused: false });
     } catch (e) {
@@ -211,7 +235,7 @@ async function execute(run) {
   const routine = store.routine(run.routineId);
   if (!routine) return finish(run, "failed", { error: "routine was deleted" });
   const { threads, blocked } = await linkThreads(routine, out.items);
-  finish(run, out.status === "needs_input" || blocked ? "needs_input" : "done", { summary: out.summary, items: out.items, threads });
+  finish(run, out.status === "needs_input" || blocked ? "needs_input" : "done", { summary: out.summary, items: out.items, threads, ...(out.resolved && { resolved: out.resolved }) });
 }
 
 export const runningRun = (routineId) => store.runs().find((r) => r.routineId === routineId && r.state === "running");
@@ -225,7 +249,8 @@ export function startRun(routine, trigger, { readTeams = readMacTeams } = {}) {
   const previous = routine.teams && store.runs().find(r => r.routineId === routine.id && !["failed", "running"].includes(r.state));
   const outstanding = previous ? openItems(previous, store.dismissed()) : [];
   const launch = (snapshot) => {
-    const prompt = routine.prompt + (routine.teams ? teamsPrompt(routine.teams, { previous: outstanding, snapshot }) : "") + CONTRACT;
+    const memory = routine.teams ? "" : memoryPrompt(ledger(store.runs(), { dismissed: store.dismissed(), followUps: store.followUps(), seen: store.seen() }), routine.id);
+    const prompt = routine.prompt + (routine.teams ? teamsPrompt(routine.teams, { previous: outstanding, snapshot }) : memory) + CONTRACT;
     run.pid = spawnDetached(AGENTS[routine.agent].cmd({ ...routine, prompt }, f), f, routine.cwd);
     store.saveRun(run);
     if (run.pid) watch(run);

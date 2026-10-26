@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -64,18 +64,45 @@ export async function checkT3() {
   try { await rpcClient(ws)('orchestration.searchThreads', { query: 'routinebar-connection-check' }); return { ok: true, appPath: resolveT3App() }; }
   finally { ws.close(); }
 }
+// T3 Beta stores projects in statev2.sqlite and leaves the alpha state.sqlite frozen.
+async function queryProjects(where) {
+  const db = ['statev2.sqlite', 'state.sqlite'].map(f => join(USERDATA, f)).find(existsSync);
+  const { stdout } = await promisify(execFile)('sqlite3', ['-readonly', db, `select project_id, workspace_root from projection_projects where deleted_at is null${where} order by updated_at desc;`]);
+  return stdout.trim().split('\n').filter(Boolean).map(l => l.split('|'));
+}
+async function findProject(cwd) {
+  return (await queryProjects(` and workspace_root = '${cwd.replace(/'/g, "''")}'`))[0]?.[0] ?? '';
+}
+export async function projectRoots() {
+  try { return (await queryProjects('')).map(([, root]) => root); } catch { return []; }
+}
+// Live threads, newest first, with the PR each is linked to. Empty when T3's database can't be read.
+export async function t3Threads() {
+  try {
+    const db = ['statev2.sqlite', 'state.sqlite'].map(f => join(USERDATA, f)).find(existsSync);
+    const { stdout } = await promisify(execFile)('sqlite3', ['-readonly', '-json', db, "select thread_id as id, title, coalesce(linked_pull_request_json, branch_pull_request_json) as pr from projection_threads where deleted_at is null and archived_at is null order by updated_at desc;"]);
+    return (stdout.trim() ? JSON.parse(stdout) : []).map(t => ({ ...t, pr: t.pr ? JSON.parse(t.pr) : null }));
+  } catch { return []; }
+}
 export async function createThread({ cwd, title, prompt, t3 }) {
   const config = taskConfig(t3); const modelSelection = { instanceId: config.provider, model: config.model };
   const ws = await connect(); const call = rpcClient(ws);
   try {
-    const { stdout } = await promisify(execFile)('sqlite3', ['-readonly', join(USERDATA, 'state.sqlite'), `select project_id from projection_projects where deleted_at is null and workspace_root = '${cwd.replace(/'/g, "''")}' limit 1;`]);
-    let projectId = stdout.trim();
+    let projectId = await findProject(cwd);
     if (!projectId) {
-      projectId = randomUUID();
-      await call('orchestration.dispatchCommand', { type: 'project.create', createdBy: 'agent', creationSource: 'mcp', commandId: randomUUID(), projectId, title: basename(cwd), workspaceRoot: cwd, defaultModelSelection: modelSelection, createdAt: new Date().toISOString() });
+      const project = await call('projects.mutate', { type: 'project.create', commandId: randomUUID(), projectId: randomUUID(), title: basename(cwd), workspaceRoot: cwd, defaultModelSelection: modelSelection });
+      projectId = project.id;
     }
     const threadId = randomUUID();
     await call('orchestration.launchThread', { commandId: randomUUID(), creationSource: 'mcp', threadId, projectId, title, modelSelection, runtimeMode: config.runtimeMode, interactionMode: 'default', workspaceStrategy: { type: 'root' }, initialMessage: { text: prompt, attachments: [] } });
     return { threadId, url: `t3-thread://v1/${threadId}`, editor: 't3' };
+  } finally { ws.close(); }
+}
+// deliveryIntent "auto" lets T3 start, queue, or steer depending on whether the thread is busy.
+export async function sendMessage({ threadId, text }) {
+  const ws = await connect();
+  try {
+    await rpcClient(ws)('orchestration.dispatchCommand', { type: 'message.dispatch', commandId: randomUUID(), threadId, messageId: randomUUID(), text, attachments: [], createdBy: 'user', creationSource: 'mcp', deliveryIntent: 'auto', dispatchMode: { type: 'start_immediately' } });
+    return { threadId, url: `t3-thread://v1/${threadId}` };
   } finally { ws.close(); }
 }

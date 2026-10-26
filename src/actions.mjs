@@ -2,10 +2,11 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import * as store from "./store.mjs";
-import { T3Down } from "./t3.mjs";
-import { launchTask, editorName } from "./editor.mjs";
-import { localClone } from "./importers.mjs";
+import { T3Down, projectRoots, sendMessage } from "./t3.mjs";
+import { launchTask, editorName, PR_RULES } from "./editor.mjs";
+import { localClone, localRepos } from "./importers.mjs";
 import { loginPath } from "./runner.mjs";
+import { settings } from "./settings.mjs";
 import { canonicalKey, itemId } from "./inbox.mjs";
 
 export function parseKey(key) {
@@ -14,6 +15,23 @@ export function parseKey(key) {
   m = /^jira:([A-Z][A-Z0-9_]*-\d+)$/.exec(key);
   if (m) return { type: "jira", issue: m[1] };
   return { type: "other" };
+}
+
+function isGitHubPr(item, ref) {
+  if (ref.type !== "pr") return false;
+  try {
+    const url = new URL(item.url);
+    return url.protocol === "https:" && url.hostname === "github.com" && url.pathname.replace(/\/$/, "") === `/${ref.repo}/pull/${ref.number}`;
+  } catch { return false; }
+}
+
+function azureBuildUrl(item) {
+  return (item.details?.links ?? []).map(link => link.url).find(value => {
+    try {
+      const url = new URL(value);
+      return url.protocol === "https:" && url.hostname === "dev.azure.com" && /\/_build\/results\/?$/.test(url.pathname) && /^\d+$/.test(url.searchParams.get("buildId") ?? "");
+    } catch { return false; }
+  });
 }
 
 // ROUTINEBAR_GH is read per call so tests can point it at a fake script.
@@ -35,11 +53,11 @@ function cached(key, load) {
 const currentUser = () => cached("user", async () => (await gh(["api", "user", "--jq", ".login"])).trim());
 const prAuthor = ({ repo, number }) => cached(`${repo}#${number}`, async () => (await gh(["pr", "view", String(number), "-R", repo, "--json", "author", "--jq", ".author.login"])).trim());
 
-// mine is null when gh can't say who wrote the PR, which hides the author-specific actions.
+// GitHub-specific actions require a matching GitHub URL; other hosts never invoke gh.
 export async function contextFor(item, routine, deps = {}) {
   const ref = parseKey(canonicalKey(item));
   let mine = null;
-  if (ref.type === "pr") {
+  if (isGitHubPr(item, ref)) {
     try {
       const [me, author] = await Promise.all([currentUser(), prAuthor(ref)]);
       mine = me === author;
@@ -66,11 +84,9 @@ async function prStatus({ repo, number }) {
   return { ...pr, checks: checkCounts(statusCheckRollup), blocked };
 }
 
-export const MERGE_METHODS = { squash: "allow_squash_merge", merge: "allow_merge_commit", rebase: "allow_rebase_merge" };
 async function mergePreview(ref) {
   const [pr, settings] = await Promise.all([prStatus(ref), ghJson(["api", `repos/${ref.repo}`])]);
-  const methods = Object.keys(MERGE_METHODS).filter((m) => settings[MERGE_METHODS[m]]);
-  return { ...pr, methods, method: methods.includes("squash") ? "squash" : (methods[0] ?? null) };
+  return { ...pr, blocked: pr.blocked ?? (settings.allow_squash_merge ? null : "the repo does not allow squash merges") };
 }
 
 async function failedRunIds({ repo, number }) {
@@ -81,6 +97,11 @@ async function failedRunIds({ repo, number }) {
 export const isGitRepo = (p) => typeof p === "string" && isAbsolute(p) && existsSync(join(p, ".git"));
 const repoFor = (item, ref) => item.repoPath ?? (ref.type === "pr" ? localClone(ref.repo) : null);
 const seenId = (item, ctx) => itemId(ctx.routine.id, item);
+// ~/Projects and ~/projects are the same folder on macOS, so dedupe case-insensitively.
+async function repoChoices() {
+  const seen = new Set();
+  return [...(await projectRoots()), ...localRepos()].filter((p) => isGitRepo(p) && !seen.has(p.toLowerCase()) && seen.add(p.toLowerCase()));
+}
 
 // T3 actions share the runner's seen.json key, so any thread already made for this item is reused.
 function t3Action(label, applies, prompt) {
@@ -92,7 +113,7 @@ function t3Action(label, applies, prompt) {
       const known = store.seen()[seenId(item, ctx)];
       if (known) return { reuse: known.url };
       const repoPath = repoFor(item, ctx.ref);
-      return repoPath ? { repoPath } : { needsPath: true };
+      return repoPath ? { repoPath } : { needsPath: true, repos: await repoChoices() };
     },
     run: async (item, ctx, input) => {
       const known = store.seen()[seenId(item, ctx)];
@@ -101,7 +122,7 @@ function t3Action(label, applies, prompt) {
       if (!cwd) throw new Error("Choose a local repo for this thread");
       let t;
       try {
-        t = await (ctx.createThread ?? launchTask)({ cwd, title: item.title, prompt: prompt(item, ctx.ref), t3: ctx.routine.t3 });
+        t = await (ctx.createThread ?? launchTask)({ cwd, title: item.title, prompt: prompt(item, ctx.ref), t3: ctx.routine.t3, escalationReason: item.escalationReason });
       } catch (e) {
         throw e instanceof T3Down ? new Error("T3 is not running; thread not created") : e;
       }
@@ -113,24 +134,22 @@ function t3Action(label, applies, prompt) {
 
 const prName = (item, { repo, number }) => `${repo}#${number}${item.url ? ` (${item.url})` : ""}`;
 const isPr = (ctx) => ctx.ref.type === "pr";
-const reviewRequest = (item, ctx) => isPr(ctx) && item.kind === "needs_you" && ctx.mine === false && (item.attention === undefined || item.attention === "review");
+const reviewRequest = (item, ctx) => isGitHubPr(item, ctx.ref) && item.kind === "needs_you" && ctx.mine === false && (item.attention === undefined || item.attention === "review");
 const OPEN_LABEL = { pr: "Open PR", jira: "Open ticket", other: "Open link" };
 
 // Order is priority: the first entry that applies and whose primary() holds is the row's primary action.
 export const ACTIONS = {
   merge: {
     label: "Merge",
-    appliesTo: (item, ctx) => isPr(ctx) && ctx.mine === true,
+    appliesTo: (item, ctx) => isGitHubPr(item, ctx.ref) && ctx.mine === true,
     primary: (item) => item.kind === "needs_you" && item.attention === undefined,
     done: true,
     confirm: (item, ctx) => mergePreview(ctx.ref),
-    run: async (item, { ref }, input) => {
+    run: async (item, { ref }) => {
       const p = await mergePreview(ref);
       if (p.blocked) throw new Error(`Not merged: ${p.blocked}`);
-      const method = input.method ?? p.method;
-      if (!p.methods.includes(method)) throw new Error(`${ref.repo} does not allow ${method} merges`);
-      await gh(["pr", "merge", String(ref.number), "-R", ref.repo, `--${method}`]);
-      return { message: `Merged with ${method}` };
+      await gh(["pr", "merge", String(ref.number), "-R", ref.repo, "--squash"]);
+      return { message: "Squashed and merged" };
     },
   },
   "review-in-t3": { ...t3Action("Review in T3", reviewRequest, (item, ref) =>
@@ -138,7 +157,7 @@ export const ACTIONS = {
   "start-in-t3": { ...t3Action("Start in T3", (item, ctx) => ctx.ref.type === "jira", (item, ref) =>
     [`Implement Jira ticket ${ref.issue}: ${item.title}.`, item.url && `Ticket: ${item.url}`, item.note && `Note: ${item.note}`, "Create a new branch for the work first. Read the ticket with your Jira tools if you have them."].filter(Boolean).join("\n\n")), primary: () => true },
   "address-comments": { ...t3Action("Address comments in T3", (item, ctx) => isPr(ctx), (item, ref) =>
-    `Address the review comments and failing checks on the pull request ${prName(item, ref)}. Read them with \`gh pr view ${ref.number} -R ${ref.repo} --comments\` and \`gh pr checks ${ref.number} -R ${ref.repo}\`. Check out the PR branch, make the fixes, and push to that same branch. Do not merge the PR.`), primary: (item, ctx) => ctx.mine === true && item.kind === "code" },
+    `Address the review comments and failing checks on the pull request ${prName(item, ref)}. ${isGitHubPr(item, ref) ? `Read them with \`gh pr view ${ref.number} -R ${ref.repo} --comments\` and \`gh pr checks ${ref.number} -R ${ref.repo}\`.` : "Use the PR host's tools to read the discussion and the linked CI provider for build status and logs. For Bitbucket use TWG; Azure DevOps builds require Azure tools, not GitHub Actions."} ${item.nextStep ?? ""} ${item.note ?? ""} ${azureBuildUrl(item) ? `Build: ${azureBuildUrl(item)}.` : ""} Check out the PR branch, make the fixes, and push to that same branch. Do not merge the PR.`), primary: (item, ctx) => ctx.mine === true && item.kind === "code" },
   open: {
     label: (ref) => OPEN_LABEL[ref.type],
     appliesTo: (item) => !!item.url,
@@ -157,13 +176,19 @@ export const ACTIONS = {
   },
   "rerun-checks": {
     label: "Re-run failed checks",
-    appliesTo: (item, ctx) => isPr(ctx),
+    appliesTo: (item, ctx) => isGitHubPr(item, ctx.ref),
     run: async (item, { ref }) => {
+      if (!isGitHubPr(item, ref)) throw new Error("Automatic reruns support GitHub Actions only. Open the linked build to rerun checks on its CI provider.");
       const ids = await failedRunIds(ref);
       if (!ids.length) throw new Error("No failed GitHub Actions runs on this PR");
       for (const id of ids) await gh(["run", "rerun", id, "--failed", "-R", ref.repo]);
       return { message: `Re-running ${ids.length} failed ${ids.length === 1 ? "run" : "runs"}` };
     },
+  },
+  "open-build": {
+    label: "Open build in Azure",
+    appliesTo: (item) => !!azureBuildUrl(item),
+    href: azureBuildUrl,
   },
   "move-to-t3": t3Action("Move to T3", () => true, (item) =>
     [item.title, item.note, item.url, item.threadPrompt].filter(Boolean).join("\n\n")),
@@ -186,9 +211,78 @@ export async function listActions(item, ctx) {
 export function parseInput(raw) {
   if (raw === undefined || raw === null) return {};
   if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("input must be an object");
-  const { method, repoPath, ...rest } = raw;
+  const { repoPath, ...rest } = raw;
   if (Object.keys(rest).length) throw new Error(`unknown input ${Object.keys(rest).join(", ")}`);
-  if (method !== undefined && !(method in MERGE_METHODS)) throw new Error(`method must be one of ${Object.keys(MERGE_METHODS).join(", ")}`);
   if (repoPath !== undefined && !isGitRepo(repoPath)) throw new Error("repoPath must be an absolute path to an existing git repo");
-  return { ...(method && { method }), ...(repoPath && { repoPath }) };
+  return repoPath ? { repoPath } : {};
+}
+
+export const FOLLOW_UP_AGENTS = ["thread", "default", "claude", "codex"];
+
+export function parseFollowUp(raw, item) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("body must be an object");
+  const { option, instructions = "", agent = "thread", ...rest } = raw;
+  if (Object.keys(rest).length) throw new Error(`unknown input ${Object.keys(rest).join(", ")}`);
+  const choice = option === undefined || option === null ? null : item.details?.options?.find((o) => o.label === option);
+  if (option != null && !choice) throw new Error("option must be one of this item's options");
+  if (typeof instructions !== "string" || instructions.length > 8000) throw new Error("instructions must be text under 8000 characters");
+  if (!FOLLOW_UP_AGENTS.includes(agent)) throw new Error(`agent must be one of ${FOLLOW_UP_AGENTS.join(", ")}`);
+  if (!choice && !instructions.trim()) throw new Error("Pick an option or write instructions");
+  return { choice, instructions: instructions.trim(), agent };
+}
+
+function decisionText({ choice, instructions }) {
+  return [
+    choice && `I chose: ${choice.label}${choice.detail ? `\n${choice.detail}` : ""}`,
+    instructions && `${choice ? "Additional instructions" : "Instructions"}: ${instructions}`,
+    choice && "Carry out this option.",
+  ].filter(Boolean).join("\n\n");
+}
+
+// A new thread knows nothing about the item, so it gets everything the routine reported.
+export function followUpPrompt(item, input, thread) {
+  const d = item.details ?? {};
+  const field = (label, v) => v && `${label}:\n${v}`;
+  const options = d.options?.length && `Options:\n${d.options.map((o) => `- ${o.label}${o.recommended ? " (recommended)" : ""}${o.detail ? `: ${o.detail}` : ""}`).join("\n")}`;
+  const links = [item.url, ...(d.links ?? []).map((l) => `${l.label}: ${l.url}`)].filter(Boolean);
+  return [
+    item.headline ? `${item.headline}\n${item.title}` : item.title,
+    field("Next step", item.nextStep),
+    field("Problem", d.problem),
+    field("Cause", d.cause),
+    field("Context", d.context),
+    field("Note", item.note),
+    field("Proposed solution", d.solution),
+    options,
+    links.length && `Links:\n${links.join("\n")}`,
+    thread && `An earlier coding thread worked on this: ${thread.url}`,
+    decisionText(input),
+  ].filter(Boolean).join("\n\n");
+}
+
+// "thread" continues the item's T3 thread when it has one; any other agent, or no thread, starts a new one.
+export async function followUp(item, ctx, input, deps = {}) {
+  const thread = ctx.thread;
+  const label = input.choice?.label ?? "your instructions";
+  if (input.agent === "thread" && thread?.url?.startsWith("t3-thread://")) {
+    try {
+      await (deps.sendMessage ?? sendMessage)({ threadId: thread.threadId, text: `${decisionText(input)}\n\n${PR_RULES}` });
+    } catch (e) {
+      throw e instanceof T3Down ? new Error("T3 is not running; nothing was sent") : e;
+    }
+    return { message: `Sent ${label} to the thread`, threadId: thread.threadId, threadUrl: thread.url, reused: true };
+  }
+  const s = deps.settings ?? settings();
+  const agent = input.agent === "claude" || input.agent === "codex" ? input.agent : null;
+  const t3 = agent ? { provider: agent === "claude" ? "claudeAgent" : "codex", model: s[`${agent}Model`], runtimeMode: s.taskPermissions } : ctx.routine?.t3;
+  const cwd = repoFor(item, ctx.ref) ?? ctx.routine?.cwd;
+  if (!cwd) throw new Error("No local repo for this item");
+  let t;
+  try {
+    t = await (deps.createThread ?? launchTask)({ cwd, title: item.headline || item.title, prompt: followUpPrompt(item, input, thread), t3, escalationReason: item.escalationReason });
+  } catch (e) {
+    throw e instanceof T3Down ? new Error("T3 is not running; thread not created") : e;
+  }
+  store.markSeen(seenId(item, ctx), { ...t, createdAt: new Date().toISOString() });
+  return { message: `Started a thread with ${label}`, threadId: t.threadId, threadUrl: t.url, reused: false };
 }

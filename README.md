@@ -45,9 +45,13 @@ Each item also describes whose turn it is:
 - `attention: "action"`: you need to make a decision, fix something, merge, or follow up.
 - `attention: "waiting"`: another person or check must act first; include `waitingOn`.
 
+For `action` items, `ask` (`decide`, `approve`, `continue`, or `do`) sorts the item into Decisions, Approvals, or Your next steps; `headline` is the short ask shown as the row title; `risk` (for example `Prod` or `Money`) flags production, money, or security work with a red edge and lists it first. Items without `ask` are sorted by the first word of `nextStep`.
+
 Include a concrete `nextStep` for every classified item. Waiting items stay visible in their own section but do not add to the menu bar or inbox attention count. Keep waiting items as `needs_you`, not `code`. Older results without these fields appear under Your next steps with a prompt to check the run. A dismissed item returns when its kind or attention changes.
 
 Give every item a stable `key` such as `pr:owner/repo#123` or `jira:SOF-42`. A `code` item's thread is created once per routine and key; later runs that report the same key link the existing thread instead of opening another.
+
+Scheduled Claude checks default to Haiku 5.5 and coding sessions to Sonnet 5.5. For a task that needs deeper reasoning, include `escalationReason` on the item with the specific difficulty; a new session for that item uses Opus 5.5 and carries the reason in its prompt. Complex investigations can use a `code` item to start a reasoning session even when no code change is expected. Routine polling and straightforward fixes keep their normal models. Existing threads are reused with their current model.
 
 ## Agent output contract
 
@@ -75,6 +79,8 @@ A non-zero exit, a timeout (30 min), or a missing or malformed block marks the r
 The installed autopilot uses `bin/jira-autopilot-poll.mjs` (copied to `~/.claude/jira-autopilot/`) with the machine's authenticated TWG CLI. The helper verifies Kevin's account before querying the exact In Progress statuses in open sprints. Authentication errors, malformed responses, and possibly truncated results block reconciliation rather than appearing as zero tickets. Test with `node bin/jira-autopilot-poll.mjs`.
 
 The routine processes every eligible ticket, with an atomic claim and a separate T3 worktree/thread for each. Existing work is skipped with evidence. Ticket-specific blocks allow the remaining tickets to proceed. `bin/t3-handoff.mjs` mirrors the installed handoff helper and supports the installed T3 Beta app and orchestration protocol 2.
+
+The shared [PR lifecycle policy](PR_WORKFLOW.md) governs review/testing gates, rebasing onto current master, squash auto-merge of eligible own PRs, and Jira status synchronization. PR monitoring, Jira autopilot, SOF review, and new coding/follow-up sessions use the same policy. The installer copies it to `~/.routinebar/pr-workflow.md` for installed handoff helpers.
 
 ## Editor and agent settings
 

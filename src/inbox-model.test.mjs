@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { inboxModel, summaryLine, freshnessModel } from "../public/inbox-model.mjs";
+import { inboxModel, summaryLine, freshnessModel, askOf, filterInbox, matchesQuery } from "../public/inbox-model.mjs";
 
 test("freshness covers enabled routines including those with no inbox findings", () => {
   const completed = (finishedAt) => ({ id: finishedAt, finishedAt });
@@ -61,4 +61,48 @@ test("old results are next steps to clarify, not presumed PR reviews", () => {
   assert.equal(m.action.length, 2);
   assert.equal(m.review.length, 0);
   assert.equal(summaryLine(inboxModel([])), null);
+});
+
+test("actions split into decisions, approvals, and other next steps, with risky items first", () => {
+  const m = inboxModel([entry([
+    { key: "jira:A-1", attention: "action", ask: "decide", nextStep: "Pick one." },
+    { key: "jira:A-2", attention: "action", nextStep: "Approve the data fix." },
+    { key: "jira:A-3", attention: "action", ask: "continue", nextStep: "Resume the branch." },
+    { key: "jira:A-4", attention: "action", ask: "approve", risk: "Money", nextStep: "Credit $8." },
+  ])]);
+  assert.deepEqual(m.decide.map((r) => r.item.key), ["jira:A-1"]);
+  assert.deepEqual(m.approve.map((r) => r.item.key), ["jira:A-4", "jira:A-2"]);
+  assert.deepEqual(m.action.map((r) => r.item.key), ["jira:A-3"]);
+  assert.deepEqual(summaryLine(m).parts, ["1 decision", "2 approvals", "1 next step for you"]);
+});
+
+test("ask falls back to the next step's opening verb", () => {
+  assert.equal(askOf({ nextStep: "Decide whether to reset" }), "decide");
+  assert.equal(askOf({ nextStep: "Choose: claim flow or account-wide" }), "decide");
+  assert.equal(askOf({ nextStep: "Approve requeueing discount" }), "approve");
+  assert.equal(askOf({ nextStep: "Continue your work on fix/x" }), "continue");
+  assert.equal(askOf({ nextStep: "Address the comments" }), "do");
+  assert.equal(askOf({ ask: "approve", nextStep: "Decide later" }), "approve");
+  assert.equal(askOf({}), "do");
+});
+
+test("a decision handed off after its run waits under coding sessions until a later run reports it", () => {
+  const item = (followUp) => ({ key: "jira:SOF-1", kind: "needs_you", attention: "action", ask: "decide", nextStep: "Decide", ...(followUp && { followUp }) });
+  const m = inboxModel([{ runId: "r", items: [item({ pending: true }), { ...item({ pending: false }), key: "jira:SOF-2" }] }]);
+  assert.deepEqual(m.t3.map((r) => r.item.key), ["jira:SOF-1"]);
+  assert.deepEqual(m.decide.map((r) => r.item.key), ["jira:SOF-2"]);
+});
+
+test("search finds a ticket however its key is typed, across item fields", () => {
+  const e = { runId: "r1", routineName: "jira-autopilot", items: [
+    { key: "jira:STD-512", kind: "needs_you", title: "Coupon enumeration" },
+    { key: "pr:tommycarwash/backend#1151", kind: "needs_you", attention: "review", title: "fix(coupons): secure STD-512 coupon lookup" },
+    { key: "jira:SOF-1040", kind: "needs_you", title: "Wash plan refund" },
+  ] };
+  const keys = (q) => Object.values(filterInbox(inboxModel([e]), q)).flat().map((r) => r.item.key);
+  for (const q of ["std-512", "STD512", "std 512", " Std-512 "]) assert.deepEqual(keys(q).sort(), ["jira:STD-512", "pr:tommycarwash/backend#1151"]);
+  assert.deepEqual(keys("1151"), ["pr:tommycarwash/backend#1151"]);
+  assert.deepEqual(keys("refund"), ["jira:SOF-1040"]);
+  assert.equal(keys("").length, 3);
+  assert.equal(matchesQuery(["jira:STD-512"], "std-513"), false);
 });

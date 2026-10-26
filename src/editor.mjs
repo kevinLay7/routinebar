@@ -9,9 +9,11 @@ import { createThread } from './t3.mjs';
 
 const exec = promisify(execFile);
 const dir = join(HOME, 'sessions');
+export const PR_RULES = readFileSync(new URL('../PR_WORKFLOW.md', import.meta.url), 'utf8').trim();
+const withRules = prompt => `${prompt}\n\n${PR_RULES}`;
 const quote = s => `'${String(s).replace(/'/g, "'\\''")}'`;
 export function interactiveCommand(config, s) {
-  if (config.provider === 'claudeAgent') return [s.claudeCommand, '--model', config.model, ...(config.runtimeMode === 'full-access' ? ['--dangerously-skip-permissions'] : ['--permission-mode', config.runtimeMode === 'auto-accept-edits' ? 'acceptEdits' : 'manual'])];
+  if (config.provider === 'claudeAgent') return [s.claudeCommand, '--model', config.model, ...(config.runtimeMode === 'full-access' ? ['--dangerously-skip-permissions'] : ['--permission-mode', { 'auto-accept-edits': 'acceptEdits', auto: 'auto' }[config.runtimeMode] ?? 'manual'])];
   return [s.codexCommand, '-m', config.model, ...(config.runtimeMode === 'full-access' ? ['--dangerously-bypass-approvals-and-sandbox'] : ['--sandbox', config.runtimeMode === 'approval-required' ? 'read-only' : 'workspace-write', '--ask-for-approval', 'on-request'])];
 }
 export function sessionScript(cwd, command, promptPath) {
@@ -29,13 +31,16 @@ export async function openSession(id, run = exec) {
   await run('/usr/bin/open', ['-a', 'Terminal', join(dir, id + '.command')]);
   return { ok: true };
 }
-export async function launchTask({ cwd, title, prompt, t3 }, deps = {}) {
+export async function launchTask({ cwd, title, prompt: text, t3, escalationReason }, deps = {}) {
+  const prompt = withRules(escalationReason ? `${text}\n\nOpus escalation reason: ${escalationReason}` : text);
   const s = deps.settings ?? settings();
-  if (s.editor === 't3') return (deps.createThread ?? createThread)({ cwd, title, prompt, t3: taskConfig(t3, s) });
+  const config = taskConfig(t3, s);
+  const selected = escalationReason ? { ...config, provider: 'claudeAgent', model: 'claude-opus-5-5' } : config;
+  if (s.editor === 't3') return (deps.createThread ?? createThread)({ cwd, title, prompt, t3: selected });
   if (!isAbsolute(cwd) || !existsSync(cwd)) throw new Error('Task directory does not exist');
   const id = randomUUID();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const task = { id, cwd, title, prompt, editor: s.editor, config: taskConfig(t3, s), createdAt: new Date().toISOString() };
+  const task = { id, cwd, title, prompt, editor: s.editor, config: selected, createdAt: new Date().toISOString() };
   const promptPath = join(dir, id + '.txt');
   writeFileSync(promptPath, prompt, { mode: 0o600 });
   writeFileSync(join(dir, id + '.json'), JSON.stringify(task, null, 2), { mode: 0o600 });

@@ -26,7 +26,8 @@ class MacTeamsTests(unittest.TestCase):
         self.assertFalse(other['mentionedSelf'])
 
     def test_deleted_and_other_conversation_messages_are_excluded(self):
-        for patch in [{'state': 3}, {'deletionInfo': {'time': 123}}, {'conversationId': 'other'}, {'type': 'Activity'}]:
+        for patch in [{'state': 3}, {'deletionInfo': {'time': 123}}, {'conversationId': 'other'}, {'type': 'Activity'},
+                      {'messageType': 'ThreadActivity/AddMember', 'properties': {'subject': 's'}}]:
             self.assertIsNone(cache.normalize_message(self.message(**patch), '19:chat@thread.v2', '8:orgid:me'))
 
     def test_unknown_mention_metadata_is_not_silently_accepted(self):

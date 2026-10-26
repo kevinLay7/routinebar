@@ -8,22 +8,23 @@ import { AGENTS, startRun, runningRun, adoptRuns } from "./runner.mjs";
 import { validateTeams, checkTeamsAccess } from "./teams.mjs";
 import { seeds } from "./seeds.mjs";
 import { SOURCES, listSource } from "./importers.mjs";
-import { ACTIONS, contextFor, listActions, parseInput } from "./actions.mjs";
-import { inboxRuns, isDismissed, itemId, fingerprint, failedId, runRowId } from "./inbox.mjs";
+import { ACTIONS, contextFor, listActions, parseInput, parseFollowUp, followUp } from "./actions.mjs";
+import { inboxRuns, isDismissed, itemId, fingerprint, failedId, runRowId, findThread } from "./inbox.mjs";
 import { inboxModel, summaryLine } from "../public/inbox-model.mjs";
 import { settings, saveSettings, taskConfig, resolveT3App } from "./settings.mjs";
-import { checkT3 } from "./t3.mjs";
+import { checkT3, t3Threads } from "./t3.mjs";
 import { session, openSession } from "./editor.mjs";
 import { notify } from "./notifications.mjs";
+import { ledger } from "./ledger.mjs";
 
 const PORT = Number(process.env.ROUTINEBAR_PORT || 4141);
 const INDEX = new URL("../public/index.html", import.meta.url);
 // The dashboard imports the same cron module in the browser so the schedule builder and the server agree.
 const CRON_MODULE = new URL("./cron.mjs", import.meta.url);
 const MANIFEST = join(homedir(), ".t3", "userdata", "model-manifest.json");
-const FALLBACK_MODELS = { claudeAgent: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"], codex: ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"] };
+const FALLBACK_MODELS = { claudeAgent: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"], codex: ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"] };
 const PROVIDERS = ["claudeAgent", "codex"];
-const RUNTIME_MODES = ["approval-required", "auto-accept-edits", "full-access"];
+const RUNTIME_MODES = ["approval-required", "auto-accept-edits", "auto", "full-access"];
 
 class HttpError extends Error {
   constructor(status, message, extra) {
@@ -171,7 +172,8 @@ function routinesWithStatus() {
 // menubar/RoutineBar.swift decodes routineName, state and a non-null summary from each entry.
 async function inbox() {
   const routineNames = Object.fromEntries(store.routines().map((r) => [r.id, r.name]));
-  const entries = inboxRuns(store.runs(), store.dismissed()).map(async ({ run, items }) => ({
+  const threads = await t3Threads();
+  const entries = inboxRuns(store.runs(), store.dismissed()).map(async ({ run, items, carried }) => ({
     runId: run.id,
     routineId: run.routineId,
     routineName: routineNames[run.routineId] ?? run.routineId,
@@ -179,20 +181,28 @@ async function inbox() {
     summary: run.summary ?? run.error ?? "",
     error: run.error,
     finishedAt: run.finishedAt,
-    items: await withActions(run, items),
+    items: await withActions(run, items, threads),
     threads: run.threads,
+    ...(carried && { carried }),
   }));
   const resolved = await Promise.all(entries);
   return { count: summaryLine(inboxModel(resolved))?.actionable ?? 0, entries: resolved };
 }
 
-// Done items keep their history but offer no actions.
-function withActions(run, items) {
+// Done items keep their history but offer no actions. An item with a thread opens it instead of offering to start one;
+// T3 actions drop out when they would only reopen this routine's own thread.
+function withActions(run, items, t3 = []) {
   const dismissed = store.dismissed();
+  const seen = store.seen();
+  const followUps = store.followUps();
   return Promise.all(
     items.map(async (i) => {
       const done = isDismissed(dismissed, run.routineId, i);
-      return { ...i, done, actions: done ? [] : await listActions(i, await contextFor(i, store.routine(run.routineId))) };
+      const thread = findThread(run.routineId, i, seen, t3);
+      let actions = done ? [] : await listActions(i, await contextFor(i, store.routine(run.routineId)));
+      if (thread) actions = actions.filter((a) => !(thread.own && ACTIONS[a.id].t3)).map((a) => ({ ...a, primary: false }));
+      const sent = followUps[itemId(run.routineId, i)];
+      return { ...i, done, ...(thread && { thread }), ...(sent && { followUp: { ...sent, pending: sent.at > run.finishedAt } }), actions };
     }),
   );
 }
@@ -271,6 +281,34 @@ function mustRoutine(id) {
   return r;
 }
 
+// The choice is recorded per item so a handed-off decision leaves the inbox until a later run reports on it again.
+async function sendFollowUp([runId, key], body) {
+  const run = mustRun(runId);
+  const item = run.items.find((i) => i.key === key);
+  if (!item) throw new HttpError(404, "no such item in this run");
+  let input;
+  try {
+    input = parseFollowUp(body, item);
+  } catch (e) {
+    throw new HttpError(400, e.message);
+  }
+  const ctx = { ...(await contextFor(item, store.routine(run.routineId))), thread: findThread(run.routineId, item, store.seen(), await t3Threads()) };
+  let res;
+  try {
+    res = { ok: true, ...(await followUp(item, ctx, input)) };
+  } catch (e) {
+    res = { ok: false, message: e.message };
+  }
+  const fresh = mustRun(runId);
+  const it = fresh.items.find((i) => i.key === key);
+  const at = new Date().toISOString();
+  it.history = [...(it.history ?? []), { action: "follow-up", at, ok: res.ok, message: res.message, ...(res.threadUrl && { threadUrl: res.threadUrl }) }];
+  if (res.threadId && !fresh.threads.some((t) => t.key === key)) fresh.threads.push({ key, threadId: res.threadId, url: res.threadUrl, reused: res.reused });
+  store.saveRun(fresh);
+  if (res.ok) store.saveFollowUp(itemId(fresh.routineId, it), { option: input.choice?.label ?? null, instructions: input.instructions, at, threadUrl: res.threadUrl });
+  return res;
+}
+
 const routes = [
   ["GET", /^\/api\/settings$/, () => ({ ...settings(), detectedT3App: (() => { try { return resolveT3App(); } catch { return null; } })() })],
   ["PUT", /^\/api\/settings$/, (_, body) => { try { return saveSettings(body); } catch (e) { throw new HttpError(400, e.message); } }],
@@ -314,7 +352,7 @@ const routes = [
       const run = mustRun(id);
       const phases = run.repaired ? ["main", "repair"] : ["main"];
       const text = (k) => phases.map((p) => (p === "main" ? "" : `\n--- repair turn ---\n`) + store.text(store.files(id, p)[k])).join("");
-      return { ...run, items: await withActions(run, run.items), log: text("log"), err: text("err") };
+      return { ...run, items: await withActions(run, run.items, await t3Threads()), log: text("log"), err: text("err") };
     },
   ],
   [
@@ -348,9 +386,11 @@ const routes = [
       return (await withActions(run, [item]))[0].actions;
     },
   ],
+  ["POST", /^\/api\/runs\/([^/]+)\/items\/([^/]+)\/follow-up$/, sendFollowUp],
   ["POST", /^\/api\/runs\/([^/]+)\/items\/([^/]+)\/actions\/([^/]+)\/preview$/, preview],
   ["POST", /^\/api\/runs\/([^/]+)\/items\/([^/]+)\/actions\/([^/]+)$/, runAction],
   ["GET", /^\/api\/inbox$/, () => inbox()],
+  ["GET", /^\/api\/worklog$/, () => ledger(store.runs(), { dismissed: store.dismissed(), followUps: store.followUps(), seen: store.seen() })],
   ["GET", /^\/api\/import$/, (_, __, q) => importList(q.get("source"))],
   ["POST", /^\/api\/import$/, (_, body) => importItems(body)],
   ["GET", /^\/api\/cron\/preview$/, (_, __, q) => cronPreview(q.get("expr") ?? "")],

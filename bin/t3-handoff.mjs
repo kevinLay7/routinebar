@@ -3,6 +3,7 @@
 //
 // Usage:
 //   node t3-handoff.mjs --repo <path> --title <title> --branch <branch> --prompt-file <file> [--base <branch>] [--no-fetch]
+//   --escalation-reason "reason" uses Opus 5.5 for a task requiring deeper reasoning.
 //   --no-fetch bases the worktree on the locally cached origin/<base> instead of fetching first.
 //   node t3-handoff.mjs --probe            # auth + socket check only, creates nothing
 //
@@ -24,7 +25,7 @@ const USERDATA = join(homedir(), '.t3/userdata');
 
 const MODEL_SELECTION = {
   instanceId: 'claudeAgent',
-  model: 'claude-opus-5-5',
+  model: 'claude-sonnet-5-5',
   options: [
     { id: 'effort', value: 'medium' },
     { id: 'fastMode', value: false },
@@ -124,12 +125,16 @@ function rpcClient(ws) {
 
 function projectIdFor(repo) {
   const sql = `select project_id from projection_projects where deleted_at is null and workspace_root = '${repo.replace(/'/g, "''")}' limit 1;`;
-  const id = execFileSync('sqlite3', ['-readonly', join(USERDATA, 'state.sqlite'), sql], { encoding: 'utf8' }).trim();
+  // T3 Beta stores projects in statev2.sqlite and leaves the alpha state.sqlite frozen.
+  const db = ['statev2.sqlite', 'state.sqlite'].map((f) => join(USERDATA, f)).find(existsSync);
+  const id = execFileSync('sqlite3', ['-readonly', db, sql], { encoding: 'utf8' }).trim();
   return id || null;
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  const reason = args['escalation-reason'];
+  if (reason !== undefined && (typeof reason !== 'string' || !reason.trim())) fail('--escalation-reason requires a reason');
   const origin = serverOrigin();
   const ws = await openSocket(origin, issueToken());
   const call = rpcClient(ws);
@@ -143,23 +148,21 @@ async function main() {
 
     for (const k of ['repo', 'title', 'branch', 'prompt-file']) if (!args[k]) fail(`missing --${k}`);
     const repo = args.repo.replace(/\/$/, '');
-    const text = readFileSync(args['prompt-file'], 'utf8');
-    const now = new Date().toISOString();
+    const policy = readFileSync(join(process.env.ROUTINEBAR_HOME || join(homedir(), '.routinebar'), 'pr-workflow.md'), 'utf8');
+    const brief = `${readFileSync(args['prompt-file'], 'utf8')}\n\n${policy}`;
+    const text = reason ? `${brief}\n\nOpus escalation reason: ${reason}` : brief;
 
     let projectId = projectIdFor(repo);
     if (!projectId) {
-      projectId = randomUUID();
-      const exit = await call('orchestration.dispatchCommand', {
+      const exit = await call('projects.mutate', {
         type: 'project.create',
-        createdBy: 'agent',
-        creationSource: 'mcp',
         commandId: randomUUID(),
-        projectId,
+        projectId: randomUUID(),
         title: repo.split('/').pop(),
         workspaceRoot: repo,
-        createdAt: now,
       });
       if (exit?._tag !== 'Success') fail(`project.create failed: ${JSON.stringify(exit)}`);
+      projectId = exit.value.id;
     }
 
     const threadId = randomUUID();
@@ -169,7 +172,7 @@ async function main() {
       threadId,
       projectId,
       title: args.title,
-      modelSelection: MODEL_SELECTION,
+      modelSelection: reason ? { ...MODEL_SELECTION, model: 'claude-opus-5-5' } : MODEL_SELECTION,
       runtimeMode: 'full-access',
       interactionMode: 'default',
       workspaceStrategy: {

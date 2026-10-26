@@ -9,6 +9,7 @@ NODE="$(command -v node)"
 DOMAIN="gui/$(id -u)"
 
 mkdir -p "$APP/Contents/MacOS" "$AGENTS" "$DATA"
+cp "$REPO/PR_WORKFLOW.md" "$DATA/pr-workflow.md"
 swiftc -O -o "$APP/Contents/MacOS/RoutineBar" menubar/RoutineBar.swift
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

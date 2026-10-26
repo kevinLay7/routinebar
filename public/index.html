@@ -19,6 +19,7 @@
     --accent: #0a64d8; --accent-hover: #0855b8; --accent-tint: #e8f0fc; --on-accent: #fff;
     --needs: #a35f00; --needs-bg: #fdf1dc; --failed: #c4271c; --failed-bg: #fde9e7;
     --done: #1e7d3a; --done-bg: #e3f4e7; --running: #6b6b70; --running-bg: #ececef;
+    --approve: #c2410c; --review: #7c3aed;
     --shadow-bar: 0 -1px 0 var(--line), 0 -8px 24px rgba(0, 0, 0, 0.06);
   }
   @media (prefers-color-scheme: dark) {
@@ -29,6 +30,7 @@
       --accent: #3d8bfd; --accent-hover: #5c9dfd; --accent-tint: rgba(61, 139, 253, 0.16); --on-accent: #0b0b0c;
       --needs: #f0b44c; --needs-bg: rgba(240, 180, 76, 0.14); --failed: #ff6b5f; --failed-bg: rgba(255, 107, 95, 0.14);
       --done: #5fcf7e; --done-bg: rgba(95, 207, 126, 0.13); --running: #a1a1a6; --running-bg: rgba(255, 255, 255, 0.08);
+      --approve: #ff8a5c; --review: #b18cff;
       --shadow-bar: 0 -1px 0 var(--line), 0 -8px 24px rgba(0, 0, 0, 0.4);
     }
   }
@@ -69,7 +71,7 @@
   .btn:disabled { opacity: 0.45; cursor: default; }
   .btn.danger-text { border-color: transparent; background: transparent; color: var(--failed); padding: 0; }
   .kbd { font: 500 11px var(--font); color: var(--subtle); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
-  input[type=text], input[type=time], input:not([type]), select, textarea {
+  input[type=text], input[type=search], input[type=time], input:not([type]), select, textarea {
     font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-control); height: 30px; padding: 0 10px;
   }
   textarea { height: auto; padding: 10px 12px; width: 100%; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; resize: vertical; }
@@ -131,9 +133,25 @@
   .row-meta { margin-top: 4px; color: var(--muted); font-size: var(--t-xs); letter-spacing: 0.01em; display: flex; flex-wrap: wrap; gap: 0 6px; }
   .row-meta > * + *::before { content: "·"; margin-right: 6px; color: var(--subtle); }
   .row-meta a { color: var(--muted); }
-  /* The primary verb turns solid only on the row being worked, so a long inbox is not a wall of blue. */
+  .row-meta .risk { color: var(--failed); font-weight: 600; }
+  .row-meta .ref { color: var(--muted); }
+  .row-meta details.context::before { content: none; }
+  .row-meta details.context.disclosure { margin-top: 0; }
+  .row-meta details.context > summary { display: inline; list-style: none; font-weight: 400; }
+  .row-meta details.context > summary::-webkit-details-marker { display: none; }
+  .row-meta details.context > summary::before { content: "·"; margin-right: 6px; color: var(--subtle); }
+  .row-meta details.context > summary::after { content: " ▸"; }
+  .row-meta details.context[open] { flex-basis: 100%; }
+  .row-meta details.context[open] > summary::before { content: none; }
+  .row-meta details.context[open] > summary::after { content: " ▾"; }
+  .row-meta details.context > div { margin: 4px 0 2px; color: var(--muted); font-size: var(--t-sm); max-width: 72ch; text-wrap: pretty; }
+  .row.risky { box-shadow: inset 3px 0 0 var(--failed); }
+  .ask { display: inline-block; margin-right: var(--s2); padding: 1px 7px; border-radius: 5px; font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; vertical-align: 1px; color: var(--ask); background: color-mix(in srgb, var(--ask) 15%, transparent); }
+  .ask.decide { --ask: var(--needs); } .ask.approve { --ask: var(--approve); } .ask.continue { --ask: var(--accent); } .ask.do, .ask.run { --ask: var(--muted); }
+  .ask.review { --ask: var(--review); }
+  /* The primary verb turns solid only on the selected row, so a long inbox is not a wall of blue and the pointer doesn't make one row look urgent. */
   .row .btn.primary:not(:hover) { background: var(--surface); color: var(--accent); border-color: var(--line-strong); }
-  .row:hover .btn.primary, .row:focus-within .btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  .row:focus-within .btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
   .row-actions { display: flex; gap: var(--s2); align-items: center; flex: none; padding-top: 1px; }
   details.group > summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: var(--s2); margin: 0 0 var(--s2) 2px; }
   details.group > summary::-webkit-details-marker { display: none; }
@@ -148,6 +166,56 @@
   .freshness ul { list-style: none; padding: 0; margin: var(--s3) 0 0; }
   .freshness li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s1) var(--s4); padding: var(--s2) 0; }
   .freshness li > span { color: var(--muted); }
+  body.wide main, body.wide .top-in { max-width: 1640px; }
+  #view .row[data-key] { cursor: default; }
+  .row.is-open { background: var(--accent-tint); }
+  :root { --panel-w: min(480px, 100vw); }
+  body.panel-open main { margin-right: var(--panel-w); }
+  .detail { position: fixed; top: 49px; right: 0; bottom: 0; z-index: 4; width: var(--panel-w); overflow-y: auto; background: var(--surface); border-left: 1px solid var(--line); }
+  .detail-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: flex-start; gap: var(--s3); padding: var(--s4) var(--s5) var(--s3); background: var(--surface); }
+  .detail-head .grow { flex: 1; min-width: 0; }
+  .detail-head h2 { font-size: var(--t-md); font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+  .detail-head .sub { margin-top: 4px; font-size: var(--t-xs); }
+  .detail-kicker { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-bottom: var(--s2); font-size: var(--t-xs); color: var(--muted); }
+  .detail-kicker .ask { margin: 0; }
+  .detail-kicker .risk { color: var(--failed); font-weight: 600; }
+  .detail-actions { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; padding: 0 var(--s5) var(--s4); border-bottom: 1px solid var(--line); }
+  .detail-actions .btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  .detail-actions + .row-err { padding: var(--s2) var(--s5) 0; }
+  .detail-body { padding: var(--s2) var(--s5) var(--s6); }
+  .detail-sec { padding: var(--s4) 0 0; }
+  .detail-sec h3 { margin-bottom: var(--s2); }
+  .detail-sec p, .detail-sec ul, .detail-sec ol { margin: 0 0 var(--s2); max-width: 72ch; text-wrap: pretty; overflow-wrap: anywhere; }
+  .detail-sec ul, .detail-sec ol { padding-left: 18px; }
+  .detail-sec li + li { margin-top: 4px; }
+  .detail-sec.lead p { font-size: var(--t-md); }
+  .detail-sec .options { list-style: none; padding: 0; display: grid; gap: var(--s2); }
+  .detail-sec .options li { margin: 0; padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r-control); }
+  .detail-sec .options li.rec { border-color: var(--accent); }
+  .detail-sec .options strong { font-weight: 600; }
+  .detail-sec .options .tag { margin-left: var(--s2); color: var(--accent); font-size: var(--t-xs); font-weight: 600; }
+  .detail-sec .options div { margin-top: 2px; color: var(--muted); }
+  .detail-sec .options label { display: flex; gap: var(--s3); align-items: flex-start; cursor: pointer; }
+  .detail-sec .options input { margin-top: 3px; accent-color: var(--accent); }
+  .detail-sec .options li:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  .follow textarea { margin-top: var(--s3); font-family: inherit; font-size: inherit; }
+  .follow .send { display: flex; gap: var(--s2); margin-top: var(--s2); }
+  .follow .send select { flex: 1; min-width: 0; }
+  .follow .sent { margin-top: var(--s2); }
+  .detail-sec .links { list-style: none; padding: 0; }
+  .detail-sec .facts-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px var(--s3); margin: 0; }
+  .detail-sec .facts-list dt { color: var(--muted); }
+  .detail-sec .facts-list dd { margin: 0; overflow-wrap: anywhere; }
+  .detail-missing { margin: var(--s4) 0 0; padding: var(--s3); border-radius: var(--r-control); background: var(--surface-2); color: var(--muted); }
+  @media (max-width: 900px) { body.panel-open main { margin-right: auto; } }
+  .board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(264px, 1fr); gap: var(--s3); align-items: start; overflow-x: auto; padding-bottom: var(--s2); }
+  .board .group { margin: 0; min-width: 0; }
+  .board .group-head .subtle { font-weight: 400; letter-spacing: 0; }
+  .board .row { flex-direction: column; gap: var(--s2); }
+  .board .row-main { width: 100%; }
+  .board .row-title { font-size: var(--t-sm); }
+  .board .row-actions { flex-wrap: wrap; }
+  .col-empty { margin: 0; padding: var(--s3) var(--s4); border: 1px dashed var(--line-strong); border-radius: var(--r-group); color: var(--subtle); }
 
   /* Tables */
   .table-wrap { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-group); overflow: hidden; }
@@ -255,12 +323,14 @@
     <nav class="tabs" aria-label="Sections">
       <a href="#inbox">Inbox <span class="count" id="inboxCount"></span></a>
       <a href="#routines">Routines</a>
+      <a href="#worklog">Worklog</a>
       <a href="#runs">Runs</a>
       <a href="#settings">Settings</a>
     </nav>
   </div>
 </header>
 <main id="view"></main>
+<aside class="detail" id="detail" aria-label="Item details" hidden></aside>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="menu" id="menu" popover role="menu" aria-label="More actions"></div>
 <dialog class="sheet" id="actSheet" aria-labelledby="actTitle">
@@ -275,7 +345,7 @@
 </dialog>
 <script type="module">
 import { parseCron, matches, describe } from "/cron.mjs";
-import { inboxModel, summaryLine, freshnessModel } from "/inbox-model.mjs";
+import { inboxModel, summaryLine, freshnessModel, askOf, filterInbox, matchesQuery } from "/inbox-model.mjs";
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
@@ -434,33 +504,47 @@ addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
 const views = {};
 let inboxSnapshot = "";
 let failedOpen = false;
+let inboxLayout = localStorage.getItem("inboxLayout") === "board" ? "board" : "list";
 const expandedWaiting = new Set();
 
 const isPr = (i) => /^pr:/.test(i?.key ?? "");
 
-function inboxRow({ e, item, thread, key }) {
+const INBOX_GROUPS = [["review", "PRs to review"], ["decide", "Decisions"], ["approve", "Approvals"], ["action", "Your next steps"], ["waiting", "Waiting on others"], ["t3", "Coding sessions"]];
+
+const ASK_LABEL = { review: "Review", decide: "Decide", approve: "Approve", continue: "Continue", do: "To do", run: "Check run" };
+
+const threadLabel = (url) => (url.startsWith("#sessions/") ? "Open session" : "Open thread");
+
+function inboxRow({ e, item, thread: started, key }) {
+  const thread = started || item?.thread;
   const viewRun = `<a class="btn primary" data-primary href="#runs/${esc(e.runId)}">View run</a>`;
   const title = item ? item.title : e.summary || "Run needs you";
   const note = item?.note;
   const nextStep = item?.nextStep;
   const waiting = item?.attention === "waiting";
-  const responsibility = item?.attention === "waiting" ? `Waiting on ${item.waitingOn || "another person or check"}` : item?.attention === "review" ? "Your review" : "Your next step";
+  const ask = !item ? "run" : item.attention === "review" ? "review" : askOf(item);
+  const headline = item?.headline || title;
+  const ref = item?.key.match(/^jira:(.+)$/)?.[1];
+  const refTag = ref && !title.includes(ref) ? `<span class="mono ref">${esc(ref)}</span> ` : "";
   const actions = item ? itemActions(e.runId, item, viewRun, thread?.url) : `${viewRun}`;
   const meta = [
-    thread && `<span>${thread.reused ? "Existing thread" : "Thread started"}</span>`,
+    item?.risk && `<span class="risk">${esc(item.risk)}</span>`,
+    item?.headline && `<span>${refTag}${esc(title)}</span>`,
+    thread && `<span>${thread.title ? `Thread: ${esc(thread.title)}` : started ? (started.reused ? "Existing thread" : "Thread started") : "Has a thread"}</span>`,
     thread && item.url && `<a href="${esc(item.url)}" target="_blank" rel="noopener">${isPr(item) ? "PR" : "Link"}</a>`,
     `<a href="#runs/${esc(e.runId)}">${esc(e.routineName)}</a>`,
     e.finishedAt && `<span>${timeEl(e.finishedAt)}</span>`,
+    !waiting && note && nextStep && `<details class="disclosure context"><summary>Context</summary><div>${esc(note)}</div></details>`,
   ].filter(Boolean).join("");
-  return `<li class="row" tabindex="0" data-key="${esc(key)}" data-run="${esc(e.runId)}" data-item="${esc(item?.key ?? "")}" data-open="${esc(thread?.url ?? item?.url ?? `#runs/${e.runId}`)}">
+  return `<li class="row${item?.risk ? " risky" : ""}" tabindex="0" data-key="${esc(key)}" data-run="${esc(e.runId)}" data-item="${esc(item?.key ?? "")}" data-open="${esc(thread?.url ?? item?.url ?? `#runs/${e.runId}`)}">
     <div class="row-main">
-      <div class="row-title">${esc(title)}</div>
+      <div class="row-title">${waiting || started ? "" : `<span class="ask ${ask}">${ASK_LABEL[ask]}</span>`}${esc(waiting ? title : headline)}</div>
       ${waiting ? `<div class="waiting-on">Waiting on <strong>${esc(item.waitingOn || "another person or check")}</strong></div>
         <details class="disclosure row-note waiting-details" ${expandedWaiting.has(key) ? "open" : ""}><summary>Follow-up details</summary>
           <p><strong>Next step:</strong> ${esc(nextStep || "Check the run details to confirm what you need to do.")}</p>
           ${note ? `<p><strong>Context from last check:</strong> ${esc(note)}</p>` : ""}
-        </details>` : `${item ? `<div class="row-note"><strong>${esc(responsibility)}:</strong> ${esc(nextStep || "Check the run details to confirm what you need to do.")}</div>` : ""}
-      ${note ? nextStep ? `<details class="disclosure row-note"><summary>Context from last check</summary><div>${esc(note)}</div></details>` : `<div class="row-note">${esc(note)}</div>` : ""}`}
+        </details>` : `${item ? `<div class="row-note${item.headline ? " muted" : ""}">${esc(nextStep || "Check the run details to confirm what you need to do.")}</div>` : ""}
+      ${note && !nextStep ? `<div class="row-note muted">${esc(note)}</div>` : ""}`}
       <div class="row-meta">${meta}</div>
       ${rowError(key)}
     </div>
@@ -487,7 +571,7 @@ function failedRow({ e, key }) {
 const rowItems = new Map();
 const rowErrors = new Map();
 const actionUrl = (runId, key, id) => `/api/runs/${encodeURIComponent(runId)}/items/${encodeURIComponent(key)}/actions/${id}`;
-const rowOf = (el) => el.closest(".row");
+const rowOf = (el) => el.closest(".row, [data-row]");
 const itemOf = (row) => rowItems.get(`${row.dataset.run}|${row.dataset.item}`);
 const actionBtn = (a, attrs) => a.href
   ? `<a ${attrs} data-action="${a.id}" href="${esc(a.href)}" target="_blank" rel="noopener">${esc(a.label)}</a>`
@@ -496,7 +580,7 @@ const actionBtn = (a, attrs) => a.href
 function itemActions(runId, item, fallback = "", threadUrl) {
   rowItems.set(`${runId}|${item.key}`, item);
   const main = threadUrl ? null : item.actions.find((a) => a.primary);
-  const primary = threadUrl ? `<a class="btn primary" data-primary href="${esc(threadUrl)}" target="_blank" rel="noopener">Open session</a>` : main ? actionBtn(main, `class="btn primary" data-primary`) : fallback;
+  const primary = threadUrl ? `<a class="btn primary" data-primary href="${esc(threadUrl)}" target="_blank" rel="noopener">${threadLabel(threadUrl)}</a>` : main ? actionBtn(main, `class="btn primary" data-primary`) : fallback;
   const more = item.actions.length > (main ? 1 : 0) ? `<button type="button" class="btn quiet more" data-more aria-haspopup="menu" aria-expanded="false" aria-label="More actions" title="More actions (A)">⋯</button>` : "";
   return primary + more;
 }
@@ -571,7 +655,6 @@ async function execute(row, a, input, btn) {
 const PR_STATE = { OPEN: "Open", MERGED: "Merged", CLOSED: "Closed" };
 const REVIEW = { APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested", REVIEW_REQUIRED: "Review required" };
 const MERGE_STATE = { CLEAN: "Ready to merge", HAS_HOOKS: "Ready to merge", UNSTABLE: "Mergeable, some checks not passing", BLOCKED: "Blocked by branch rules", BEHIND: "Behind the base branch", DIRTY: "Has conflicts", DRAFT: "Draft", UNKNOWN: "Not computed yet" };
-const METHOD = { squash: "Squash and merge", merge: "Create a merge commit", rebase: "Rebase and merge" };
 function checksHtml({ passed, failed, pending }) {
   const parts = [failed && `<span class="state failed">${failed} failed</span>`, pending && `<span class="state running">${pending} pending</span>`, passed && `<span class="state done">${passed} passed</span>`].filter(Boolean);
   return parts.length ? `<span class="inline" style="gap:var(--s3)">${parts.join("")}</span>` : `<span class="subtle">No checks</span>`;
@@ -591,7 +674,8 @@ async function openConfirm(row, a) {
   let p;
   try { p = await post(`${actionUrl(row.dataset.run, item.key, a.id)}/preview`); } catch (e) { body.innerHTML = ""; status.innerHTML = `<span class="state failed">Couldn't load</span> ${esc(e.message)}`; return; }
   if (p.needsPath) {
-    body.innerHTML = `<div class="field" style="margin-bottom:var(--s5)"><label for="actPath">Local repo</label><input id="actPath" class="wide mono-in" placeholder="/Users/you/Projects/repo" spellcheck="false" autocomplete="off"><span class="help">No local clone was found under ~/Projects. Enter the absolute path of a git repo for the task.</span></div>`;
+    body.innerHTML = `<div class="field" style="margin-bottom:var(--s5)"><label for="actRepo">Local repo</label><select id="actRepo" class="wide">${(p.repos ?? []).map((r) => `<option value="${esc(r)}">${esc(r)}</option>`).join("")}<option value="">Other path…</option></select><input id="actPath" class="wide mono-in" placeholder="/Users/you/Projects/repo" spellcheck="false" autocomplete="off" ${p.repos?.length ? "hidden" : ""}><span class="help">No local clone matched this item. Pick a repo from T3 or ~/Projects.</span></div>`;
+    $("#actRepo").onchange = (ev) => { $("#actPath").hidden = !!ev.target.value; if (!ev.target.value) $("#actPath").focus(); };
   } else if (p.reuse || p.repoPath) {
     body.innerHTML = `<p style="margin:0 0 var(--s5)">${p.reuse ? "This item already has a thread; it opens again." : `The task opens in <span class="mono">${esc(p.repoPath)}</span>.`}</p>`;
   } else {
@@ -601,29 +685,28 @@ async function openConfirm(row, a) {
       <dt>Checks</dt><dd>${checksHtml(p.checks)}</dd>
       <dt>Review</dt><dd>${esc(REVIEW[p.reviewDecision] ?? "No review yet")}</dd>
       <dt>Mergeable</dt><dd>${esc(MERGE_STATE[p.mergeStateStatus] ?? p.mergeStateStatus)}</dd>
-      ${a.id === "merge" ? `<dt><label for="actMethod">Method</label></dt><dd>${p.methods.length ? `<select id="actMethod">${p.methods.map((m) => `<option value="${m}" ${m === p.method ? "selected" : ""}>${METHOD[m]}</option>`).join("")}</select>` : `<span class="subtle">This repo allows no merge method</span>`}</dd>` : ""}
+      ${a.id === "merge" ? `<dt>Method</dt><dd>Squash and merge</dd>` : ""}
     </dl>`;
-    if (p.blocked || (a.id === "merge" && !p.methods.length)) {
+    if (p.blocked) {
       status.innerHTML = `<span class="state needs_input">Can't ${a.id}</span> ${esc(p.blocked ? `${p.blocked[0].toUpperCase()}${p.blocked.slice(1)}.` : "")}`;
-      if ($("#actMethod")) $("#actMethod").disabled = true;
       return;
     }
   }
   go.disabled = false;
   go.onclick = async () => {
-    const input = a.id === "merge" ? { method: $("#actMethod").value } : p.needsPath ? { repoPath: $("#actPath").value.trim() } : {};
+    const input = p.needsPath ? { repoPath: $("#actRepo").value || $("#actPath").value.trim() } : {};
     status.textContent = "";
     const res = await execute(row, a, input, go);
     if (res.ok) sheet.close();
     else status.innerHTML = `<span class="state failed">Failed</span> ${esc(res.message)}`;
   };
-  ($("#actPath") ?? go).focus();
+  ($("#actRepo") ?? go).focus();
 }
 
 document.addEventListener("click", (ev) => {
   const more = ev.target.closest("[data-more]");
   if (more) return openMenu(more);
-  const act = ev.target.closest(".row button[data-action]");
+  const act = ev.target.closest(":is(.row, [data-row]) button[data-action]");
   if (act) trigger(rowOf(act), act.dataset.action, act);
 });
 
@@ -649,46 +732,107 @@ function bindFreshness(el) {
   if (details) details.ontoggle = () => (freshnessOpen = details.open);
 }
 
+let inboxQuery = "";
+let inboxData = null;
+
 views.inbox = async (el, _, { poll } = {}) => {
-  const [data, routines] = await Promise.all([api("/api/inbox"), api("/api/routines")]);
-  const snap = JSON.stringify([data, routines]);
+  const [data, routines, worklog] = await Promise.all([api("/api/inbox"), api("/api/routines"), api("/api/worklog")]);
+  const snap = JSON.stringify([data, routines, worklog]);
   if (poll && snap === inboxSnapshot) return;
   inboxSnapshot = snap;
+  inboxData = { data, routines, worklog };
+  drawInbox(el);
+};
+
+function drawInbox(el) {
+  const { data, routines, worklog } = inboxData;
   const focusKey = document.activeElement?.closest?.(".row")?.dataset.key;
-  const m = inboxModel(data.entries);
-  const line = summaryLine(m);
+  const searchFocused = document.activeElement?.id === "inboxQ";
+  const caret = searchFocused ? document.activeElement.selectionStart : null;
+  const all = inboxModel(data.entries);
+  rowData = new Map(Object.values(all).flat().map((r) => [r.key, r]));
+  const line = summaryLine(all);
   $("#inboxCount").textContent = line?.actionable || "";
-  if (!line) {
+  const q = inboxQuery.trim();
+  const m = filterInbox(all, q);
+  const onBoard = new Set(Object.values(all).flat().map((r) => r.item?.key).filter(Boolean));
+  const elsewhere = q ? worklog.filter((w) => !onBoard.has(w.key) && matchesQuery([w.key, w.title, w.headline, w.nextStep, w.waitingOn, w.url], q)) : [];
+  const hits = Object.values(m).flat().length;
+  const search = `<label class="sr" for="inboxQ">Search the inbox</label><input id="inboxQ" type="search" placeholder="Search tickets, PRs, titles" value="${esc(inboxQuery)}" autocomplete="off" spellcheck="false">`;
+  if (!line && !q) {
     const next = routines.filter((r) => r.nextRun).sort((a, b) => a.nextRun.localeCompare(b.nextRun))[0];
-    el.innerHTML = `<div class="empty">
+    el.innerHTML = `<div class="page-head"><div class="grow"></div>${search}</div><div class="empty">
       <h1 class="headline">Nothing needs you</h1>
       <p class="sub">${next ? `Next check: <a href="#routines/${esc(next.id)}">${esc(next.name)}</a> ${timeEl(next.nextRun)}.` : `No routine is switched on. <a href="#routines">Turn one on</a> to start filling this inbox.`}</p>
     </div>${freshnessHtml(routines)}`;
+    bindInboxSearch(el, searchFocused, caret);
     bindFreshness(el);
+    showDetail(null);
     return;
   }
+  const head = q ? (hits ? `${hits} ${hits === 1 ? "match" : "matches"} on the board` : "Nothing on the board matches") : line.head;
+  const sub = q ? (elsewhere.length ? `${elsewhere.length} more in the worklog` : "") : line.parts.join(" · ");
   el.innerHTML = `
-    <div class="page-head"><div class="grow"><h1 class="headline">${line.head}</h1><p class="sub">${line.parts.join(" · ")}</p></div></div>
-    ${freshnessHtml(routines)}
-    ${m.review.length ? `<section class="group"><h2 class="group-head caps">PRs to review</h2><ul class="list">${m.review.map(inboxRow).join("")}</ul></section>` : ""}
-    ${m.action.length ? `<section class="group"><h2 class="group-head caps">Your next steps</h2><ul class="list">${m.action.map(inboxRow).join("")}</ul></section>` : ""}
-    ${m.waiting.length ? `<section class="group"><h2 class="group-head caps">Waiting on others</h2><ul class="list">${m.waiting.map(inboxRow).join("")}</ul></section>` : ""}
-    ${m.t3.length ? `<section class="group"><h2 class="group-head caps">Coding sessions</h2><ul class="list">${m.t3.map(inboxRow).join("")}</ul></section>` : ""}
-    ${m.failed.length ? `<details class="group" ${failedOpen ? "open" : ""}><summary><span class="caps">Failed runs</span><span class="subtle">${m.failed.length}</span></summary><ul class="list">${m.failed.map(failedRow).join("")}</ul></details>` : ""}
-    <p class="hint"><span class="kbd">J</span> <span class="kbd">K</span> move, <span class="kbd">O</span> open, <span class="kbd">Enter</span> main action, <span class="kbd">A</span> more actions, <span class="kbd">D</span> done</p>`;
+    <div class="page-head"><div class="grow"><h1 class="headline">${head}</h1><p class="sub">${sub}</p></div>${search}${radios("inboxLayout", [["list", "List"], ["board", "Board"]], inboxLayout).replace('role="radiogroup"', 'role="radiogroup" aria-label="Inbox layout"')}</div>
+    ${q ? "" : freshnessHtml(routines)}
+    ${inboxLayout === "board" ? `<div class="board">
+      ${INBOX_GROUPS.filter(([g]) => !q || m[g].length).map(([g, label]) => `<section class="group"><h2 class="group-head caps">${label} <span class="subtle">${m[g].length}</span></h2>${m[g].length ? `<ul class="list">${m[g].map(inboxRow).join("")}</ul>` : `<p class="col-empty">Nothing here</p>`}</section>`).join("")}
+      ${m.failed.length ? `<section class="group"><h2 class="group-head caps">Failed runs <span class="subtle">${m.failed.length}</span></h2><ul class="list">${m.failed.map(failedRow).join("")}</ul></section>` : ""}
+    </div>` : `
+    ${INBOX_GROUPS.map(([g, label]) => m[g].length ? `<section class="group"><h2 class="group-head caps">${label}</h2><ul class="list">${m[g].map(inboxRow).join("")}</ul></section>` : "").join("")}
+    ${m.failed.length ? `<details class="group" ${failedOpen || q ? "open" : ""}><summary><span class="caps">Failed runs</span><span class="subtle">${m.failed.length}</span></summary><ul class="list">${m.failed.map(failedRow).join("")}</ul></details>` : ""}`}
+    ${elsewhere.length ? `<section class="group"><h2 class="group-head caps">Not on the board <span class="subtle">${elsewhere.length}</span></h2><ul class="list">${elsewhere.map(worklogRow).join("")}</ul></section>` : ""}
+    ${q && !hits && !elsewhere.length ? `<p class="muted">Nothing matches. Try the <a href="#runs">runs</a> for older work.</p>` : ""}
+    <p class="hint"><span class="kbd">/</span> search, <span class="kbd">J</span> <span class="kbd">K</span> move,${inboxLayout === "board" ? ` <span class="kbd">H</span> <span class="kbd">L</span> change column,` : ""} <span class="kbd">Space</span> details, <span class="kbd">O</span> open, <span class="kbd">Enter</span> main action, <span class="kbd">A</span> more actions, <span class="kbd">D</span> done</p>`;
   const det = $("details.group", el);
+  bindInboxSearch(el, searchFocused, caret);
   bindFreshness(el);
   for (const details of $$(".waiting-details", el)) details.ontoggle = () => {
     const key = details.closest(".row").dataset.key;
     if (details.open) expandedWaiting.add(key);
     else expandedWaiting.delete(key);
   };
-  if (det) det.ontoggle = () => (failedOpen = det.open);
-  if (focusKey) $$(".row", el).find((r) => r.dataset.key === focusKey)?.focus();
-};
+  if (det && !q) det.ontoggle = () => (failedOpen = det.open);
+  for (const r of $$('input[name="inboxLayout"]', el)) r.onchange = () => {
+    inboxLayout = r.value;
+    localStorage.setItem("inboxLayout", inboxLayout);
+    inboxSnapshot = "";
+    render();
+  };
+  if (focusKey && !searchFocused) $$(".row", el).find((r) => r.dataset.key === focusKey)?.focus();
+  showDetail(detailKey);
+}
 
-async function markDone(row) {
+function bindInboxSearch(el, refocus, caret) {
+  const input = $("#inboxQ", el);
+  input.oninput = () => { inboxQuery = input.value; drawInbox(el); };
+  input.onkeydown = (ev) => {
+    if (ev.key === "Escape" && inboxQuery) { inboxQuery = ""; drawInbox(el); $("#inboxQ", el).blur(); ev.preventDefault(); }
+    else if (ev.key === "ArrowDown" || ev.key === "Enter") { $$(".row", el).find((r) => r.offsetParent)?.focus(); ev.preventDefault(); }
+  };
+  if (refocus) { input.focus(); input.setSelectionRange(caret, caret); }
+}
+
+function worklogRow(w) {
+  const status = WORK_STATUS[w.status] ?? [w.status, "quiet"];
+  const meta = [
+    `<span class="state ${status[1]} quiet">${esc(status[0])}</span>`,
+    `<span class="mono ref">${esc(w.key.replace(/^jira:/, ""))}</span>`,
+    w.thread && `<a href="${esc(w.thread.url)}" ${w.thread.url.startsWith("#") ? "" : `target="_blank" rel="noopener"`}>${threadLabel(w.thread.url)}</a>`,
+    `<a href="#runs/${esc(w.runId)}">Last run</a>`,
+    `<span>${timeEl(w.lastSeen)}</span>`,
+  ].filter(Boolean).join("");
+  return `<li class="row worklog" tabindex="0" data-open="${esc(w.thread?.url ?? w.url ?? `#runs/${w.runId}`)}">
+    <div class="row-main">
+      <div class="row-title">${w.url ? `<a data-primary href="${esc(w.url)}" target="_blank" rel="noopener">${esc(w.headline || w.title)}</a>` : esc(w.headline || w.title)}</div>
+      <div class="row-meta">${meta}</div>
+    </div>
+  </li>`;
+}
+
+async function markDone(target) {
   const rows = $$(".row");
+  const row = rows.find((r) => r.dataset.key === target.dataset.key) ?? target;
   const next = rows[rows.indexOf(row) + 1] ?? rows[rows.indexOf(row) - 1];
   const { run, item } = row.dataset;
   row.style.visibility = "hidden";
@@ -705,12 +849,13 @@ async function markDone(row) {
 
 document.addEventListener("click", (ev) => {
   const done = ev.target.closest("[data-done]");
-  if (done) markDone(done.closest(".row"));
+  if (done) markDone(rowOf(done));
 });
 document.addEventListener("keydown", (ev) => {
   if (ev.target.closest?.("#menu, dialog")) return;
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.target.closest("input, textarea, select, [contenteditable]")) return;
   if (route() !== "inbox") return;
+  if (ev.key === "/" && $("#inboxQ")) { $("#inboxQ").focus(); return ev.preventDefault(); }
   const rows = $$(".row").filter((r) => r.offsetParent);
   if (!rows.length) return;
   const cur = ev.target.closest?.(".row");
@@ -718,12 +863,180 @@ document.addEventListener("keydown", (ev) => {
   const k = ev.key.toLowerCase();
   if (k === "j" || ev.key === "ArrowDown") (rows[i + 1] ?? rows[i < 0 ? 0 : i])?.focus();
   else if (k === "k" || ev.key === "ArrowUp") (rows[i - 1] ?? rows[0]).focus();
-  else if (cur && ev.key === "Enter" && ev.target === cur) $("[data-primary]", cur).click();
+  else if (cur && inboxLayout === "board" && (k === "h" || k === "l" || ev.key === "ArrowLeft" || ev.key === "ArrowRight")) {
+    const cols = $$(".board > .group").filter((c) => $(".row", c));
+    const c = cols.indexOf(cur.closest(".group"));
+    const to = cols[c + (k === "l" || ev.key === "ArrowRight" ? 1 : -1)];
+    if (!to) return;
+    const peers = $$(".row", to);
+    (peers[$$(".row", cols[c]).indexOf(cur)] ?? peers.at(-1)).focus();
+  }
+  else if (cur && ev.key === "Enter" && ev.target === cur) $("[data-primary]", cur)?.click();
   else if (cur && k === "o") openRow(cur);
   else if (cur && k === "a" && $("[data-more]", cur)) $("[data-more]", cur).click();
-  else if (cur && k === "d") markDone(cur);
+  else if (cur?.dataset.key && k === "d") markDone(cur);
+  else if (cur && ev.key === " " && ev.target === cur) showDetail(detailKey === cur.dataset.key ? null : cur.dataset.key);
   else return;
   ev.preventDefault();
+});
+
+/* ---------- Item detail panel ---------- */
+let rowData = new Map();
+let detailKey = null;
+const linkify = (s) => esc(s).replace(/https?:\/\/[^\s<]+[^\s<.,;:)\]]/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
+// Agent text: blank lines split paragraphs, and a block of "- " lines becomes a list.
+function prose(text) {
+  return String(text ?? "").trim().split(/\n\s*\n/).map((block) => {
+    const lines = block.split("\n").filter((l) => l.trim());
+    return lines.every((l) => /^\s*[-*•] /.test(l))
+      ? `<ul>${lines.map((l) => `<li>${linkify(l.replace(/^\s*[-*•] /, ""))}</li>`).join("")}</ul>`
+      : `<p>${lines.map(linkify).join("<br>")}</p>`;
+  }).join("");
+}
+const sec = (title, body, cls = "") => body ? `<section class="detail-sec ${cls}"><h3 class="caps">${title}</h3>${body}</section>` : "";
+const LINK_LABEL = { pr: "Pull request", jira: "Ticket" };
+
+/* Follow-up composer: pick an option and/or write instructions, then send them to the item's thread or a new one.
+   Drafts survive the poll re-render. */
+const followDrafts = new Map();
+function followUpSec(item, thread, key) {
+  const opts = item.details?.options ?? [];
+  const draft = followDrafts.get(key) ?? {};
+  const inThread = thread?.url?.startsWith("t3-thread://");
+  const agents = [inThread && ["thread", `This thread${thread.title ? `: ${thread.title}` : ""}`], ["default", "New thread, routine's agent"], ["claude", "New Claude thread"], ["codex", "New Codex thread"]].filter(Boolean);
+  const agent = draft.agent ?? agents[0][0];
+  const sent = item.followUp;
+  return sec(opts.length ? "Options" : "Follow up", `<div class="follow" data-follow="${esc(key)}">
+    ${opts.length ? `<ul class="options" role="radiogroup" aria-label="Options">${opts.map((o, i) => `<li class="${o.recommended ? "rec" : ""}"><label><input type="radio" name="fuOpt" value="${i}" ${draft.option === i ? "checked" : ""}><span><strong>${esc(o.label)}</strong>${o.recommended ? `<span class="tag">Recommended</span>` : ""}${o.detail ? `<div>${linkify(o.detail)}</div>` : ""}</span></label></li>`).join("")}</ul>` : ""}
+    <label class="sr" for="fuText">Instructions</label>
+    <textarea id="fuText" rows="3" placeholder="${opts.length ? "Add instructions (optional)" : "Tell an agent what to do next"}">${esc(draft.text ?? "")}</textarea>
+    <div class="send"><label class="sr" for="fuAgent">Send to</label><select id="fuAgent">${agents.map(([v, l]) => `<option value="${v}" ${v === agent ? "selected" : ""}>${esc(l)}</option>`).join("")}</select><button type="button" class="btn primary" data-send>${agent === "thread" ? "Send" : "Start thread"}</button></div>
+    <p class="help" id="fuStatus" role="status"></p>
+    ${sent ? `<p class="sent muted">You sent ${sent.option ? `<strong>${esc(sent.option)}</strong>` : "instructions"} ${timeEl(sent.at)}${sent.threadUrl ? ` · <a href="${esc(sent.threadUrl)}" target="_blank" rel="noopener">${threadLabel(sent.threadUrl)}</a>` : ""}</p>` : ""}
+  </div>`);
+}
+function followDraft(box) {
+  const opt = $("input[name=fuOpt]:checked", box);
+  return { option: opt ? Number(opt.value) : undefined, text: $("#fuText", box).value, agent: $("#fuAgent", box).value };
+}
+document.addEventListener("input", (ev) => {
+  const box = ev.target.closest?.("[data-follow]");
+  if (!box) return;
+  const d = followDraft(box);
+  followDrafts.set(box.dataset.follow, d);
+  $("[data-send]", box).textContent = d.agent === "thread" ? "Send" : "Start thread";
+});
+document.addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("[data-follow] [data-send]");
+  if (!btn) return;
+  const box = btn.closest("[data-follow]"), key = box.dataset.follow, r = rowData.get(key);
+  const d = followDraft(box), status = $("#fuStatus", box);
+  const option = r.item.details?.options?.[d.option]?.label;
+  if (!option && !d.text.trim()) { status.innerHTML = `<span class="state needs_input">Nothing to send</span> Pick an option or write instructions.`; return; }
+  btn.disabled = true;
+  btn.setAttribute("aria-busy", "true");
+  status.textContent = d.agent === "thread" ? "Sending…" : "Starting thread…";
+  let res;
+  try { res = await post(`/api/runs/${encodeURIComponent(r.e.runId)}/items/${encodeURIComponent(r.item.key)}/follow-up`, { option, instructions: d.text, agent: d.agent }); } catch (e) { res = { ok: false, message: e.message }; }
+  btn.disabled = false;
+  btn.removeAttribute("aria-busy");
+  if (!res.ok) { status.innerHTML = `<span class="state failed">Failed</span> ${esc(res.message)}`; return; }
+  followDrafts.delete(key);
+  toast(res.message, res.threadUrl);
+  await render();
+});
+
+function itemDetail({ e, item, thread: started, key }) {
+  const d = item.details ?? {};
+  const thread = started || item.thread;
+  const waiting = item.attention === "waiting";
+  const ask = item.attention === "review" ? "review" : askOf(item);
+  const ref = item.key.match(/^(?:jira:|pr:)(.+)$/)?.[1];
+  const links = [
+    item.url && [LINK_LABEL[item.key.split(":")[0]] ?? "Link", item.url],
+    thread && [thread.title ? `Coding thread: ${thread.title}` : "Coding thread", thread.url],
+    ...(d.links ?? []).filter((l) => l.url !== item.url).map((l) => [l.label, l.url]),
+  ].filter(Boolean);
+  const history = (item.history ?? []).slice().reverse();
+  return `<div class="detail-head">
+      <div class="grow">
+        <div class="detail-kicker">${waiting ? `<span>Waiting on ${esc(item.waitingOn)}</span>` : `<span class="ask ${ask}">${ASK_LABEL[ask]}</span>`}${item.risk ? `<span class="risk">${esc(item.risk)}</span>` : ""}${ref ? `<span class="mono">${esc(ref)}</span>` : ""}</div>
+        <h2 id="detailTitle">${esc(item.headline || item.title)}</h2>
+        ${item.headline ? `<p class="sub muted">${esc(item.title)}</p>` : ""}
+      </div>
+      <button type="button" class="btn quiet more" data-close aria-label="Close details" title="Close (Esc)">✕</button>
+    </div>
+    <div class="detail-actions" data-row data-key="${esc(key)}" data-run="${esc(e.runId)}" data-item="${esc(item.key)}">${itemActions(e.runId, item, `<a class="btn primary" data-primary href="#runs/${esc(e.runId)}">View run</a>`, thread?.url)}<button class="btn" data-done>Done</button></div>
+    ${rowError(key)}
+    <div class="detail-body">
+      ${sec(waiting ? `Waiting on ${esc(item.waitingOn)}` : "What you need to do", prose(waiting ? `Then: ${item.nextStep}` : item.nextStep || "Check the run for what this needs."), "lead")}
+      ${sec("The problem", d.problem && prose(d.problem))}
+      ${sec("Why it happened", d.cause && prose(d.cause))}
+      ${sec("Context", d.context && prose(d.context))}
+      ${sec(d.context ? "Notes" : "Context", item.note && prose(item.note))}
+      ${sec("Proposed solution", d.solution && prose(d.solution))}
+      ${followUpSec(item, thread, key)}
+      ${item.details ? "" : `<p class="detail-missing">This routine hasn't sent full details for this item yet. The problem, cause and proposed fix will show here after its next run.</p>`}
+      ${sec("Links", links.length && `<ul class="links">${links.map(([label, url]) => `<li><a href="${esc(url)}" ${url.startsWith("#") ? "" : `target="_blank" rel="noopener"`}>${esc(label)}</a></li>`).join("")}</ul>`)}
+      ${sec("Source", `<dl class="facts-list"><dt>Routine</dt><dd><a href="#routines/${esc(e.routineId)}">${esc(e.routineName)}</a></dd><dt>Checked</dt><dd><a href="#runs/${esc(e.runId)}">${e.finishedAt ? timeEl(e.finishedAt) : "View run"}</a></dd></dl>`)}
+      ${sec("Run summary", e.summary && prose(e.summary))}
+      ${sec("History", history.length && `<ul class="links">${history.map((h) => `<li><span class="state ${h.ok ? "done" : "failed"} quiet">${esc(ACTION_LABEL[h.action] ?? h.action)}</span> <span class="muted">${timeEl(h.at)} · ${esc(h.message)}</span>${h.threadUrl ? ` <a href="${esc(h.threadUrl)}" target="_blank" rel="noopener">Thread</a>` : ""}</li>`).join("")}</ul>`)}
+    </div>`;
+}
+
+function failedDetail({ e, key }) {
+  const tail = e.summary !== e.error && e.summary;
+  return `<div class="detail-head">
+      <div class="grow"><div class="detail-kicker"><span class="state failed">${e.state === "failed" ? "Failed" : "Needs you"}</span></div><h2 id="detailTitle">${esc(e.state === "failed" ? e.routineName : e.summary || "Run needs you")}</h2></div>
+      <button type="button" class="btn quiet more" data-close aria-label="Close details" title="Close (Esc)">✕</button>
+    </div>
+    <div class="detail-actions" data-row data-key="${esc(key)}" data-run="${esc(e.runId)}" data-item=""><a class="btn primary" data-primary href="#runs/${esc(e.runId)}">View run</a><button class="btn" data-done>Done</button></div>
+    <div class="detail-body">
+      ${sec("Error", e.error && `<p class="mono">${esc(e.error)}</p>`)}
+      ${sec("Last lines of the reply", tail && prose(tail))}
+      ${sec("Source", `<dl class="facts-list"><dt>Routine</dt><dd><a href="#routines/${esc(e.routineId)}">${esc(e.routineName)}</a></dd><dt>Finished</dt><dd><a href="#runs/${esc(e.runId)}">${e.finishedAt ? timeEl(e.finishedAt) : "View run"}</a></dd></dl>`)}
+    </div>`;
+}
+
+function showDetail(key) {
+  const panel = $("#detail");
+  const r = key && route() === "inbox" ? rowData.get(key) : null;
+  detailKey = r ? key : null;
+  panel.hidden = !r;
+  document.body.classList.toggle("panel-open", !!r);
+  for (const row of $$("#view .row")) row.classList.toggle("is-open", row.dataset.key === detailKey);
+  if (!r) return;
+  const scroll = panel.dataset.key === key ? panel.scrollTop : 0;
+  const typing = panel.dataset.key === key && document.activeElement?.id === "fuText" && document.activeElement;
+  const sel = typing && [typing.selectionStart, typing.selectionEnd];
+  panel.innerHTML = r.item ? itemDetail(r) : failedDetail(r);
+  if (sel) { const t = $("#fuText", panel); t.focus(); t.setSelectionRange(...sel); }
+  panel.setAttribute("aria-labelledby", "detailTitle");
+  panel.dataset.key = key;
+  panel.scrollTop = scroll;
+}
+
+// Clicking a row's body opens its details; links, buttons and disclosures keep their own behaviour.
+document.addEventListener("click", (ev) => {
+  if (ev.target.closest("[data-close]")) {
+    const key = detailKey;
+    showDetail(null);
+    return $$("#view .row").find((r) => r.dataset.key === key)?.focus();
+  }
+  const row = ev.target.closest("#view .row[data-key]");
+  if (!row || route() !== "inbox" || ev.target.closest("a, button, summary, details, input, select, label") || getSelection().toString()) return;
+  showDetail(row.dataset.key);
+});
+// While the panel is open it follows the focused row, so J/K walk through details.
+document.addEventListener("focusin", (ev) => {
+  const row = ev.target.closest?.("#view .row[data-key]");
+  if (detailKey && row && row.dataset.key !== detailKey) showDetail(row.dataset.key);
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape" || !detailKey || ev.target.closest?.("#menu, dialog") || menu.matches(":popover-open")) return;
+  const key = detailKey;
+  showDetail(null);
+  $$("#view .row").find((r) => r.dataset.key === key)?.focus();
 });
 
 // O opens the thing a row is about: its thread, else its link, else its run.
@@ -861,8 +1174,42 @@ views.runs = async (el, id) => {
   }
 };
 
+/* Worklog: every item any routine has reported and where it stands, so nothing is looked at twice. */
+const WORK_STATUS = { open: ["Open", "needs_input"], waiting: ["Waiting", "quiet"], decided: ["Decided", "running"], in_progress: ["In progress", "running"], done: ["Done", "done"], resolved: ["Resolved", "done"], noted: ["Noted", "quiet"] };
+const ACTIVE = new Set(["open", "waiting", "decided", "in_progress"]);
+let worklogFilter = { show: "active", q: "" };
+views.worklog = async (el) => {
+  const [entries, routines] = await Promise.all([api("/api/worklog"), api("/api/routines")]);
+  const names = Object.fromEntries(routines.map((r) => [r.id, r.name]));
+  const counts = Object.fromEntries(Object.keys(WORK_STATUS).map((k) => [k, entries.filter((e) => e.status === k).length]));
+  const draw = () => {
+    const q = worklogFilter.q.trim().toLowerCase();
+    const shown = entries.filter((e) => (worklogFilter.show === "all" || (worklogFilter.show === "active" ? ACTIVE.has(e.status) : e.status === worklogFilter.show))
+      && (!q || [e.key, e.title, e.headline, e.nextStep, e.waitingOn].some((v) => v?.toLowerCase().includes(q))));
+    $("#wlBody", el).innerHTML = shown.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Status</th><th>Item</th><th class="hide-narrow">Routine</th><th class="nowrap">Last reported</th><th class="hide-narrow nowrap">First seen</th><th>Follow-up</th></tr></thead>
+      <tbody>${shown.map((e) => `<tr>
+        <td class="nowrap"><span class="state ${WORK_STATUS[e.status][1]} quiet">${WORK_STATUS[e.status][0]}</span></td>
+        <td class="name">${e.url ? `<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.headline || e.title)}</a>` : esc(e.headline || e.title)}<div class="muted"><span class="mono">${esc(e.key)}</span>${e.status === "waiting" && e.waitingOn ? ` · Waiting on ${esc(e.waitingOn)}` : e.nextStep && ACTIVE.has(e.status) ? ` · ${esc(e.nextStep)}` : ""}</div></td>
+        <td class="hide-narrow muted">${e.routines.map((id) => esc(names[id] ?? id)).join(", ")}${e.reports > 1 ? ` · ${e.reports} reports` : ""}</td>
+        <td class="nowrap"><a href="#runs/${esc(e.runId)}">${timeEl(e.lastSeen)}</a></td>
+        <td class="hide-narrow nowrap muted">${timeEl(e.firstSeen)}</td>
+        <td>${e.followUp ? `<span class="muted">Chose</span> ${esc(e.followUp.option ?? "instructions")} ` : ""}${e.thread ? `<a href="${esc(e.thread.url)}" ${e.thread.url.startsWith("#") ? "" : `target="_blank" rel="noopener"`}>${threadLabel(e.thread.url)}</a>` : e.followUp ? "" : `<span class="subtle">None</span>`}</td>
+      </tr>`).join("")}</tbody></table></div>` : `<p class="muted">Nothing matches.</p>`;
+  };
+  const active = [...ACTIVE].reduce((n, k) => n + counts[k], 0);
+  el.innerHTML = `
+    <div class="page-head"><div class="grow"><h1 class="headline">Worklog</h1><p class="sub">${active} active · ${counts.done + counts.resolved} finished · ${entries.length} tracked. Routines see this list before each run and skip work that's already tracked.</p></div>
+      <label class="sr" for="wlQ">Search</label><input id="wlQ" type="text" placeholder="Search key or title" value="${esc(worklogFilter.q)}" autocomplete="off">
+      <label class="sr" for="wlShow">Show</label><select id="wlShow">${[["active", `Active (${active})`], ["all", `All (${entries.length})`], ...Object.entries(WORK_STATUS).map(([k, [l]]) => [k, `${l} (${counts[k]})`])].map(([v, l]) => `<option value="${v}" ${v === worklogFilter.show ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
+    <div id="wlBody"></div>`;
+  $("#wlShow", el).onchange = (ev) => { worklogFilter.show = ev.target.value; draw(); };
+  $("#wlQ", el).oninput = (ev) => { worklogFilter.q = ev.target.value; draw(); };
+  draw();
+};
+
 const KIND = { needs_you: "Needs you", code: "Code", fyi: "FYI" };
-const ACTION_LABEL = { merge: "Merge", approve: "Approve", "rerun-checks": "Re-run checks", "review-in-t3": "Review in T3", "start-in-t3": "Start in T3", "address-comments": "Address comments", "move-to-t3": "Move to T3" };
+const ACTION_LABEL = { merge: "Merge", approve: "Approve", "rerun-checks": "Re-run checks", "review-in-t3": "Review in T3", "start-in-t3": "Start in T3", "address-comments": "Address comments", "move-to-t3": "Move to T3", "follow-up": "Follow-up" };
 const historyHtml = (h = []) => h.length ? `<ul class="notes history">${h.map((x) => `<li>${esc(ACTION_LABEL[x.action] ?? x.action)}${x.ok ? "" : " failed"}: ${esc(x.message)} · ${timeEl(x.at)}${x.threadUrl ? ` · <a href="${esc(x.threadUrl)}" target="_blank" rel="noopener">Thread</a>` : ""}</li>`).join("")}</ul>` : "";
 async function runDetail(el, id) {
   const [run, routines] = await Promise.all([api(`/api/runs/${encodeURIComponent(id)}`), api("/api/routines")]);
@@ -884,11 +1231,11 @@ async function runDetail(el, id) {
         ${i.note ? `<div class="row-note">${esc(i.note)}</div>` : ""}
         <div class="row-meta"><span class="mono">${esc(i.key)}</span>${i.repoPath ? `<span class="mono">${esc(i.repoPath)}</span>` : ""}${i.done ? "<span>Done</span>" : ""}</div>
         ${rowError(`${run.id}|${i.key}`)}${historyHtml(i.history)}</div>
-      ${i.actions.length ? `<div class="row-actions">${itemActions(run.id, i, "", run.threads.find((t) => t.key === i.key)?.url)}</div>` : ""}
+      ${i.actions.length ? `<div class="row-actions">${itemActions(run.id, i, "", i.thread?.url ?? run.threads.find((t) => t.key === i.key)?.url)}</div>` : ""}
     </li>`).join("")}</ul></section>` : ""}
     ${run.threads.length ? `<section class="group"><h2 class="group-head caps">T3 threads</h2><ul class="list">${run.threads.map((t) => `<li class="row">
       <div class="row-main"><div class="row-title mono" style="font-size:var(--t-sm)">${esc(t.key)}</div><div class="row-meta"><span>${t.reused ? "Existing thread, linked again" : "New thread"}</span></div></div>
-      <div class="row-actions"><a class="btn" href="${esc(t.url)}" target="_blank" rel="noopener">Open session</a></div></li>`).join("")}</ul></section>` : ""}
+      <div class="row-actions"><a class="btn" href="${esc(t.url)}" target="_blank" rel="noopener">${threadLabel(t.url)}</a></div></li>`).join("")}</ul></section>` : ""}
     <details class="disclosure"><summary>Raw log</summary><pre class="log">${esc(run.log) || "(empty)"}</pre></details>
     ${run.err ? `<details class="disclosure"><summary>Errors and warnings</summary><pre class="log">${esc(run.err)}</pre></details>` : ""}`;
   if ($("#again", el)) $("#again", el).onclick = () => startRoutine(`/api/runs/${encodeURIComponent(run.id)}/rerun`);
@@ -902,6 +1249,7 @@ const PROVIDERS = [["claudeAgent", "Claude"], ["codex", "Codex"]];
 const MODES = [
   ["approval-required", "Ask before changes", "The thread proposes each edit and command and waits for you to approve it."],
   ["auto-accept-edits", "Auto-accept edits", "File edits apply on their own; commands still wait for you."],
+  ["auto", "Auto", "The agent decides which edits and commands are safe to run and asks about the rest."],
   ["full-access", "Full access", "The thread edits files and runs commands without asking."],
 ];
 const radios = (name, opts, v) => `<div class="seg" role="radiogroup">${opts.map(([val, label]) => `<label><input type="radio" name="${name}" value="${val}" ${val === v ? "checked" : ""}><span>${label}</span></label>`).join("")}</div>`;
@@ -939,7 +1287,7 @@ async function editor(el, id) {
   const existing = id ? routines.find((x) => x.id === id) : null;
   if (id && !existing) throw new Error("No such routine.");
   const newTeams = !existing && new URLSearchParams(location.hash.split("?")[1]).get("type") === "teams";
-  const r = existing ?? { name: newTeams ? "Teams mentions" : "", enabled: false, schedule: newTeams ? "*/10 8-18 * * 1-5" : "0 9 * * 1-5", agent: prefs.defaultAgent, model: prefs[`${prefs.defaultAgent}Model`], cwd: models.defaultCwd ?? "", prompt: "", t3: { provider: prefs.defaultAgent === "claude" ? "claudeAgent" : "codex", model: prefs[`${prefs.defaultAgent}Model`], runtimeMode: prefs.taskPermissions, useDefaults: true } };
+  const r = existing ?? { name: newTeams ? "Teams mentions" : "", enabled: false, schedule: newTeams ? "*/10 8-18 * * 1-5" : "0 9 * * 1-5", agent: prefs.defaultAgent, model: prefs.defaultAgent === "claude" ? prefs.scheduledClaudeModel : prefs.codexModel, cwd: models.defaultCwd ?? "", prompt: "", t3: { provider: prefs.defaultAgent === "claude" ? "claudeAgent" : "codex", model: prefs[`${prefs.defaultAgent}Model`], runtimeMode: prefs.taskPermissions, useDefaults: true } };
   const teams = r.teams ?? { team: "", channel: "", personalMentions: true, tags: [], includeReplies: true, lookbackHours: 24 };
   let sched = fromCron(r.schedule) ?? { mode: "custom" };
   const needsSchedule = !!r.importedFrom?.needsSchedule;
@@ -1029,7 +1377,7 @@ async function editor(el, id) {
     custom.disabled = isTeams;
     if (isTeams && custom.checked) {
       $('input[name=agent][value=claude]', form).checked = true;
-      $("#model", form).value = "opus";
+      $("#model", form).value = prefs.scheduledClaudeModel;
     }
     $("#instructionsTitle", form).textContent = isTeams ? "Extra guidance" : "Instructions";
     $("#prompt", form).rows = isTeams ? 5 : 16;
@@ -1146,7 +1494,7 @@ async function editor(el, id) {
     if (ev.target.name === "routineType") syncType();
     if (ev.target.name === "teamsSource") syncTeamsSource();
     if (ev.target.name === "agent") {
-      const suggestedModel = models.agents[radio("agent")]?.[0];
+      const suggestedModel = radio("agent") === "claude" ? prefs.scheduledClaudeModel : prefs.codexModel;
       if (suggestedModel) $("#model", form).value = suggestedModel;
       syncAgent();
       accessCheck++;
@@ -1227,7 +1575,7 @@ views.settings = async (el) => {
     </div></section>
     <section class="sect"><div class="sect-head"><h2>Agent defaults</h2><p>Used by new routines and code tasks set to use Settings defaults. Existing routine overrides stay in effect.</p></div><div class="sect-body">
       <div class="field"><label for="defaultAgent">Default agent</label><select id="defaultAgent">${options([['claude','Claude'],['codex','Codex']], prefs.defaultAgent)}</select></div>
-      ${field('claudeModel', 'Claude model')}${field('codexModel', 'Codex model')}
+      ${field('claudeModel', 'Claude coding model')}${field('codexModel', 'Codex model')}
       <div class="field"><label for="taskPermissions">Coding task permissions</label><select id="taskPermissions">${options(MODES, prefs.taskPermissions)}</select><span class="help" id="taskPermissionHelp"></span></div>
     </div></section>
     <section class="sect"><div class="sect-head"><h2>Desktop notifications</h2><p>Alerts on this Mac, even when the dashboard is closed.</p></div><div class="sect-body">
@@ -1237,6 +1585,7 @@ views.settings = async (el) => {
       <span class="help">If no banner appears, allow Script Editor notifications in macOS System Settings → Notifications. Focus modes can silence banners.</span>
     </div></section>
     <section class="sect"><div class="sect-head"><h2>Scheduled checks</h2><p>Runs happen in the background using each routine's agent and model.</p></div><div class="sect-body">
+      ${field('scheduledClaudeModel', 'Claude check model', 'Default for new Claude checks. Coding sessions use the Claude coding model above. Existing routines keep their selected model.')}
       <div class="field"><label for="scheduledPermissions">Background permissions</label><select id="scheduledPermissions">${options([['read-only','Read only'],['full-access','Full access']], prefs.scheduledPermissions)}</select><span class="help">Read only uses Claude plan mode or Codex's read-only sandbox. Full access allows unattended edits and commands without approval prompts. Custom-command routines use their own permissions.</span></div>
     </div></section>
     <section class="sect"><div class="sect-head"><h2>Command-line tools</h2><p>Used for background checks and Terminal sessions. Sign in through each tool before running routines.</p></div><div class="sect-body">
@@ -1247,13 +1596,13 @@ views.settings = async (el) => {
   </form>`;
   const form = $('#settingsForm', el);
   const value = id => $('#' + id, form).value;
-  const body = () => ({ editor: value('editorChoice'), desktopNotifications: $('#desktopNotifications', form).checked, notificationMode: value('notificationMode'), ...Object.fromEntries(['t3AppPath','defaultAgent','claudeModel','codexModel','taskPermissions','scheduledPermissions','claudeCommand','codexCommand'].map(k => [k, value(k).trim()])) });
+  const body = () => ({ editor: value('editorChoice'), desktopNotifications: $('#desktopNotifications', form).checked, notificationMode: value('notificationMode'), ...Object.fromEntries(['t3AppPath','defaultAgent','claudeModel','scheduledClaudeModel','codexModel','taskPermissions','scheduledPermissions','claudeCommand','codexCommand'].map(k => [k, value(k).trim()])) });
   let initial = JSON.stringify(body());
   const sync = () => {
     const t3 = value('editorChoice') === 't3';
     $('#t3Connection', form).hidden = !t3;
     $('#editorHelp', form).textContent = t3 ? 'T3 opens an agent thread directly.' : value('editorChoice') === 'terminal' ? 'Starts an interactive Claude or Codex session in macOS Terminal with the task prompt.' : 'Opens the project in this editor and starts Claude or Codex in macOS Terminal with the task prompt.';
-    $('#taskPermissionHelp', form).textContent = value('taskPermissions') === 'full-access' ? 'Allows edits and commands without asking.' : value('taskPermissions') === 'auto-accept-edits' ? 'Claude accepts file edits automatically. Codex uses workspace write access and asks for command approvals.' : 'Claude asks before edits and commands. Codex starts read only and can request approval for changes.';
+    $('#taskPermissionHelp', form).textContent = value('taskPermissions') === 'full-access' ? 'Allows edits and commands without asking.' : value('taskPermissions') === 'auto' ? 'The agent runs what it judges safe and asks about the rest.' : value('taskPermissions') === 'auto-accept-edits' ? 'Claude accepts file edits automatically. Codex uses workspace write access and asks for command approvals.' : 'Claude asks before edits and commands. Codex starts read only and can request approval for changes.';
     dirty = initial !== JSON.stringify(body());
     $('#saveSettings', form).disabled = !dirty;
     $('#checkT3', form).disabled = dirty;
@@ -1263,6 +1612,7 @@ views.settings = async (el) => {
   };
   form.oninput = sync; form.onchange = sync;
   $('#claudeModel', form).setAttribute('list', 'settingsClaudeModels');
+  $('#scheduledClaudeModel', form).setAttribute('list', 'settingsClaudeModels');
   $('#codexModel', form).setAttribute('list', 'settingsCodexModels');
   form.insertAdjacentHTML('beforeend', `<datalist id="settingsClaudeModels">${models.t3.claudeAgent.map(v=>`<option value="${esc(v)}">`).join('')}</datalist><datalist id="settingsCodexModels">${models.t3.codex.map(v=>`<option value="${esc(v)}">`).join('')}</datalist>`);
   $('#checkT3', form).onclick = async () => {
@@ -1307,6 +1657,8 @@ async function render(opts) {
   const view = views[name] ? name : "inbox";
   for (const a of $$(".tabs a")) a.hash === `#${view}` ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
   if (view !== "inbox") refreshCount();
+  document.body.classList.toggle("wide", view === "inbox" && inboxLayout === "board");
+  if (view !== "inbox") showDetail(null);
   const el = $("#view");
   try { await views[view](el, arg === undefined ? undefined : decodeURIComponent(arg), opts); }
   catch (e) { el.innerHTML = `<div class="empty"><h1 class="headline">Something went wrong</h1><p class="sub">${esc(e.message)}</p></div>`; }
