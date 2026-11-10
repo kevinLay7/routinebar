@@ -9,7 +9,7 @@ Find corresponding Jira tickets from explicit development/PR links and issue key
 - While implementing: use the project's In Progress state.
 - A draft or reviewable PR targeting master exists: DAS and STD -> `5. PR TO MASTER`; SOF -> `In Progress` (SOF has no separate PR status).
 - Once all reviewers have approved, DAS and STD may advance to `6. Approved` while awaiting merge.
-- After a confirmed merge into master: DAS -> `5. Merged In`; STD -> `7. Ready to Deploy`; SOF -> `Done` once its remaining work is complete. Do not mark DAS/STD deployed or `8. Done` merely because code merged. Do not mark a ticket complete while another required PR or non-code task remains outstanding.
+- After a confirmed merge into master: DAS -> `6. Approved` (leave it there if it is already Approved; the `5. Merged In` status is not used, never transition a ticket to it); STD -> `7. Ready to Deploy`; SOF -> `Done` once its remaining work is complete. Do not mark DAS/STD deployed or `8. Done` merely because code merged. Do not mark a ticket complete while another required PR or non-code task remains outstanding.
 
 These status names were verified for DAS, STD, and SOF on 2026-10-21. Before a write, read the ticket and discover its available transitions with TWG. Select the transition leading to the intended state, not an arbitrary done-category state. Other projects require workflow discovery and a semantically matching state; report ambiguity rather than guessing. Required transition fields without supplied values need user input. Never move a ticket backward, reopen completed work, or change an unrelated assignee. Respect Needs INFO until the requested information or resolution is actually supplied.
 
