@@ -80,7 +80,7 @@ The installed autopilot uses `bin/jira-autopilot-poll.mjs` (copied to `~/.claude
 
 The routine processes every eligible ticket, with an atomic claim and a separate T3 worktree/thread for each. Existing work is skipped with evidence. Ticket-specific blocks allow the remaining tickets to proceed. `bin/t3-handoff.mjs` mirrors the installed handoff helper and supports the installed T3 Beta app and orchestration protocol 2.
 
-The shared [PR lifecycle policy](PR_WORKFLOW.md) governs review/testing gates, rebasing onto current master, squash auto-merge of eligible own PRs, and Jira status synchronization. PR monitoring, Jira autopilot, SOF review, and new coding/follow-up sessions use the same policy. The installer copies it to `~/.routinebar/pr-workflow.md` for installed handoff helpers.
+The shared [PR lifecycle policy](PR_WORKFLOW.md) governs review gates, rebasing onto current master, squash auto-merge of eligible own PRs, and Jira status synchronization. PR monitoring, Jira autopilot, SOF review, and new coding/follow-up sessions use the same policy. The installer copies it to `~/.routinebar/pr-workflow.md` for installed handoff helpers.
 
 ## Editor and agent settings
 
