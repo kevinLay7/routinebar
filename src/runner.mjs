@@ -2,7 +2,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { openSync, closeSync, existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as store from "./store.mjs";
-import { T3Down } from "./t3.mjs";
+import { T3Down, sendMessage } from "./t3.mjs";
 import { launchTask as createThread } from "./editor.mjs";
 import { settings } from "./settings.mjs";
 import { canonicalKey, openItems, isDismissed } from "./inbox.mjs";
@@ -46,9 +46,9 @@ const CONTRACT = `
 
 When you finish, end your reply with a fenced \`\`\`json block containing exactly:
 {"status": "done" | "needs_input", "summary": string, "items": Item[], "resolved"?: string[]}
-Item is {"key": string, "title": string, "url"?: string, "kind": "needs_you" | "code" | "fyi", "attention": "review" | "action" | "waiting", "nextStep": string, "ask"?: "decide" | "approve" | "continue" | "do", "headline"?: string, "risk"?: string, "waitingOn"?: string, "note"?: string, "repoPath"?: string, "threadPrompt"?: string, "escalationReason"?: string, "details"?: Details}.
+Item is {"key": string, "title": string, "url"?: string, "kind": "needs_you" | "code" | "fyi", "attention": "review" | "action" | "waiting", "nextStep": string, "ask"?: "decide" | "approve" | "continue" | "do", "headline"?: string, "risk"?: string, "waitingOn"?: string, "note"?: string, "repoPath"?: string, "threadPrompt"?: string, "sourceSha"?: string, "escalationReason"?: string, "details"?: Details}.
 Details is {"problem": string, "cause"?: string, "context"?: string, "solution"?: string, "options"?: {"label": string, "detail"?: string, "recommended"?: boolean}[], "links"?: {"label": string, "url": string}[]}.
-resolved lists the keys of already-tracked items that are now finished or no longer apply. key is a stable id such as "pr:owner/repo#123" or "jira:SOF-42". "code" items get a coding-agent thread in repoPath (absolute path of a local clone) seeded with threadPrompt. Haiku handles checking and triage; ordinary implementation uses Sonnet. For a task requiring deeper reasoning (such as an ambiguous root cause, complex architecture, or difficult correctness analysis), include escalationReason explaining specifically why Sonnet is insufficient; that task gets Opus 5.5. Omit escalationReason for routine checks and straightforward fixes. A complex investigation can be handed off as a code item even if it may produce no code changes.
+resolved lists the keys of already-tracked items that are now finished or no longer apply. key is a stable id such as "pr:owner/repo#123" or "jira:SOF-42". "code" items get a coding-agent thread in repoPath (absolute path of a local clone) seeded with threadPrompt. When the item already has a thread, threadPrompt is sent to that thread instead, once per sourceSha (the PR head it was written against) and again after a day without a new head, so keep emitting the code item while the work is outstanding and make every threadPrompt self-contained. Haiku handles checking and triage; ordinary implementation uses Sonnet. For a task requiring deeper reasoning (such as an ambiguous root cause, complex architecture, or difficult correctness analysis), include escalationReason explaining specifically why Sonnet is insufficient; that task gets Opus 5.5. Omit escalationReason for routine checks and straightforward fixes. A complex investigation can be handed off as a code item even if it may produce no code changes.
 For every item, identify whose turn it is from the actual review and discussion. Use attention "review" only when the user needs to review a PR now; "action" for a decision, fix, merge, or follow-up the user must do; "waiting" when another person or a check must act first. A PR with changes already requested is waiting on its author unless a new revision needs the user's review. A user's own PR awaiting approval is waiting, not a review task for the user. Do not turn a missing approval into a request to bypass it. nextStep is a short, concrete instruction or the condition that will unblock the item. For waiting items, include waitingOn (person or check) and keep kind "needs_you" so they remain tracked; do not use kind "code" or open a thread for waiting work. If the owner or next step is unclear, use "action" and say what needs clarification instead of guessing.
 For "action" items, set ask: "decide" when the user must choose between options, "approve" when prepared work needs sign-off before it runs (a data fix, production change, refund, or credit), "continue" when the user resumes their own work in progress, and "do" otherwise. headline is the ask itself in under 70 characters, phrased as the question or action, without the ticket id. Set risk to a one- or two-word label such as "Prod", "Money", or "Security" only when the item touches production, customer money, or security; omit it otherwise.
 Give every needs_you and code item details so the user can act without opening anything else: problem is what is wrong or being asked, in plain sentences; cause is the root cause or why it happened, when known; context is the evidence you found (affected records, counts, dates, who said what); solution is the proposed fix or prepared work and what it changes; options lists the choices when ask is "decide" or "approve", with one marked recommended; links are the tickets, PRs, threads, dashboards, or docs you used. Use short paragraphs or "- " lists, no markdown headings. Omit fields you have nothing for rather than guessing.
@@ -108,7 +108,7 @@ export function parseOutput(text) {
     if (it.attention === "waiting" && (typeof it.waitingOn !== "string" || !it.waitingOn.trim())) throw new Error(`item ${i} needs waitingOn`);
     if (it.attention === "waiting" && it.kind === "code") throw new Error(`item ${i} cannot start code while waiting`);
     if (it.ask !== undefined && !ASKS.includes(it.ask)) throw new Error(`item ${i} has invalid ask`);
-    for (const f of ["url", "note", "repoPath", "threadPrompt", "attention", "nextStep", "ask", "headline", "risk", "waitingOn"]) if (typeof it[f] === "string") item[f] = it[f];
+    for (const f of ["url", "note", "repoPath", "threadPrompt", "sourceSha", "attention", "nextStep", "ask", "headline", "risk", "waitingOn"]) if (typeof it[f] === "string") item[f] = it[f];
     if (str(it.escalationReason)) item.escalationReason = it.escalationReason.trim();
     const details = parseDetails(it.details);
     if (details) item.details = details;
@@ -171,14 +171,33 @@ function readResult(agent, f) {
   return AGENTS[agent].result(f);
 }
 
-async function linkThreads(routine, items) {
+const RESEND_MS = 24 * 3600e3;
+// A T3 thread that already exists gets the new prompt once per PR head, and again if a day passes with no new head.
+export function handoffDue(known, item, now = Date.now()) {
+  if (!item.threadPrompt || (known.editor ?? "t3") !== "t3") return false;
+  if (!known.handoffAt) return true;
+  if ((item.sourceSha ?? null) !== (known.handoffSha ?? null)) return true;
+  return now - Date.parse(known.handoffAt) > RESEND_MS;
+}
+
+export async function linkThreads(routine, items, send = sendMessage) {
   const threads = [];
   let blocked = false;
   for (const item of items.filter((i) => i.kind === "code")) {
     const id = `${routine.id}:${item.key}`;
     const known = store.seen()[id];
     if (known) {
-      threads.push({ key: item.key, threadId: known.threadId, url: known.url, reused: true });
+      const thread = { key: item.key, threadId: known.threadId, url: known.url, reused: true };
+      threads.push(thread);
+      if (!handoffDue(known, item)) continue;
+      try {
+        await send({ threadId: known.threadId, text: item.threadPrompt });
+        store.markSeen(id, { ...known, handoffSha: item.sourceSha ?? null, handoffAt: new Date().toISOString() });
+        thread.sent = true;
+      } catch (e) {
+        blocked = true;
+        item.note = e instanceof T3Down ? "T3 not running; follow-up not sent" : `Follow-up not sent: ${e.message}`;
+      }
       continue;
     }
     try {

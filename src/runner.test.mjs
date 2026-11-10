@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.ROUTINEBAR_HOME = mkdtempSync(join(tmpdir(), "rb-runner-test-"));
-const { agentOutput, parseOutput, startRun, AGENTS } = await import("./runner.mjs");
+const { agentOutput, parseOutput, startRun, AGENTS, handoffDue } = await import("./runner.mjs");
 const store = await import("./store.mjs");
 
 const VALID = 'Done.\n```json\n{"status":"done","summary":"Reviewed 2 PRs","items":[]}\n```';
@@ -150,4 +150,15 @@ test("resolved keys are canonicalized and never include a key the run still repo
   assert.deepEqual(parseOutput(output({ resolved: ["ticket SOF-2", "jira:SOF-1", "jira:SOF-2"] })).resolved, ["jira:SOF-2"]);
   assert.equal(parseOutput(output({})).resolved, undefined);
   assert.throws(() => parseOutput(output({ resolved: "jira:SOF-2" })), /resolved must be/);
+});
+
+test("an existing thread gets the prompt once per source sha, and again after a day", () => {
+  const item = { threadPrompt: "fix it", sourceSha: "abc" };
+  const at = "2026-11-10T12:00:00.000Z"; const now = Date.parse(at);
+  assert.equal(handoffDue({ threadId: "t" }, item, now), true);
+  assert.equal(handoffDue({ threadId: "t", handoffSha: "abc", handoffAt: at }, item, now + 3600e3), false);
+  assert.equal(handoffDue({ threadId: "t", handoffSha: "old", handoffAt: at }, item, now + 3600e3), true);
+  assert.equal(handoffDue({ threadId: "t", handoffSha: "abc", handoffAt: at }, item, now + 25 * 3600e3), true);
+  assert.equal(handoffDue({ threadId: "t" }, { sourceSha: "abc" }, now), false);
+  assert.equal(handoffDue({ threadId: "t", editor: "cursor" }, item, now), false);
 });
