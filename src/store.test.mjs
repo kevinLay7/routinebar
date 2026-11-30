@@ -17,3 +17,9 @@ test("a record left from T3 does not count as an existing session", async () => 
   assert.equal(created.length, 1);
   assert.equal(store.seen()["old:pr:acme/app#7"].url, "#sessions/new");
 });
+
+test("a stored run drops its T3 thread links", () => {
+  store.saveRun({ id: "r1", startedAt: "2026-01-01T00:00:00Z", threads: [{ key: "a", url: "t3-thread://v1/a" }, { key: "b", url: "#sessions/b" }] });
+  assert.deepEqual(store.run("r1").threads, [{ key: "b", url: "#sessions/b" }]);
+  assert.deepEqual(store.runs()[0].threads, [{ key: "b", url: "#sessions/b" }]);
+});

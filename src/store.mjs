@@ -30,7 +30,8 @@ export function upsertRoutine(r) {
 export const deleteRoutine = (id) => saveRoutines(routines().filter((r) => r.id !== id));
 
 // Records left from T3 point at threads this app can no longer open or message, so their items start over.
-export const seen = () => Object.fromEntries(Object.entries(read(SEEN, {})).filter(([, r]) => !r?.url?.startsWith("t3-thread://")));
+const fromT3 = (r) => r?.url?.startsWith("t3-thread://");
+export const seen = () => Object.fromEntries(Object.entries(read(SEEN, {})).filter(([, r]) => !fromT3(r)));
 export function markSeen(id, record) {
   write(SEEN, { ...seen(), [id]: record });
 }
@@ -43,12 +44,13 @@ export const followUps = () => read(FOLLOWUPS, {});
 export const saveFollowUp = (id, record) => write(FOLLOWUPS, { ...followUps(), [id]: record });
 
 export const saveRun = (run) => write(join(RUNS, run.id + ".json"), run);
-export const run = (id) => read(join(RUNS, id + ".json"), null);
+const withoutT3 = (r) => (r?.threads?.some(fromT3) ? { ...r, threads: r.threads.filter((t) => !fromT3(t)) } : r);
+export const run = (id) => withoutT3(read(join(RUNS, id + ".json"), null));
 // ponytail: reads every run file per call; add an index or pruning if runs/ grows past a few thousand.
 export const runs = () =>
   readdirSync(RUNS)
     .filter((f) => f.endsWith(".json"))
-    .map((f) => read(join(RUNS, f)))
+    .map((f) => withoutT3(read(join(RUNS, f))))
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 // One agent process per phase: stdout to .log, stderr to .err, its exit code to .exit, codex's last message to .out.
 export function files(id, phase = "main") {
