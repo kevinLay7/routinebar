@@ -1,7 +1,6 @@
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
 import * as store from "./store.mjs";
 import { parseCron, matches, nextRuns, describe } from "./cron.mjs";
 import { AGENTS, startRun, runningRun, adoptRuns } from "./runner.mjs";
@@ -11,8 +10,8 @@ import { SOURCES, listSource } from "./importers.mjs";
 import { ACTIONS, contextFor, listActions, parseInput, parseFollowUp, followUp } from "./actions.mjs";
 import { inboxRuns, isDismissed, itemId, fingerprint, failedId, runRowId, findThread } from "./inbox.mjs";
 import { inboxModel, summaryLine } from "../public/inbox-model.mjs";
-import { settings, saveSettings, taskConfig, resolveT3App } from "./settings.mjs";
-import { checkT3, t3Threads } from "./t3.mjs";
+import { settings, saveSettings, taskConfig } from "./settings.mjs";
+import { checkOrca, orcaThreads, resolveOrcaCli, focusTerminal } from "./orca.mjs";
 import { session, openSession } from "./editor.mjs";
 import { notify } from "./notifications.mjs";
 import { ledger } from "./ledger.mjs";
@@ -21,8 +20,7 @@ const PORT = Number(process.env.ROUTINEBAR_PORT || 4141);
 const INDEX = new URL("../public/index.html", import.meta.url);
 // The dashboard imports the same cron module in the browser so the schedule builder and the server agree.
 const CRON_MODULE = new URL("./cron.mjs", import.meta.url);
-const MANIFEST = join(homedir(), ".t3", "userdata", "model-manifest.json");
-const FALLBACK_MODELS = { claudeAgent: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"], codex: ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"] };
+const TASK_MODELS = { claudeAgent: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"], codex: ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"] };
 const PROVIDERS = ["claudeAgent", "codex"];
 const RUNTIME_MODES = ["approval-required", "auto-accept-edits", "auto", "full-access"];
 
@@ -145,12 +143,7 @@ function cronPreview(expr) {
 }
 
 function models() {
-  let current = {};
-  try {
-    current = JSON.parse(readFileSync(MANIFEST, "utf8")).manifest.currentModels;
-  } catch {}
-  const t3 = Object.fromEntries(PROVIDERS.map((p) => [p, current[p]?.length ? current[p] : FALLBACK_MODELS[p]]));
-  return { agents: { claude: ["opus", "sonnet", "haiku", ...t3.claudeAgent], codex: t3.codex, custom: [] }, t3, defaultCwd: homedir() };
+  return { agents: { claude: ["opus", "sonnet", "haiku", ...TASK_MODELS.claudeAgent], codex: TASK_MODELS.codex, custom: [] }, t3: TASK_MODELS, defaultCwd: homedir() };
 }
 
 function routinesWithStatus() {
@@ -172,7 +165,7 @@ function routinesWithStatus() {
 // menubar/RoutineBar.swift decodes routineName, state and a non-null summary from each entry.
 async function inbox() {
   const routineNames = Object.fromEntries(store.routines().map((r) => [r.id, r.name]));
-  const threads = await t3Threads();
+  const threads = await orcaThreads();
   const entries = inboxRuns(store.runs(), store.dismissed()).map(async ({ run, items, carried }) => ({
     runId: run.id,
     routineId: run.routineId,
@@ -190,15 +183,15 @@ async function inbox() {
 }
 
 // Done items keep their history but offer no actions. An item with a thread opens it instead of offering to start one;
-// T3 actions drop out when they would only reopen this routine's own thread.
-function withActions(run, items, t3 = []) {
+// Task actions drop out when they would only reopen this routine's own thread.
+function withActions(run, items, live = []) {
   const dismissed = store.dismissed();
   const seen = store.seen();
   const followUps = store.followUps();
   return Promise.all(
     items.map(async (i) => {
       const done = isDismissed(dismissed, run.routineId, i);
-      const thread = findThread(run.routineId, i, seen, t3);
+      const thread = findThread(run.routineId, i, seen, live);
       let actions = done ? [] : await listActions(i, await contextFor(i, store.routine(run.routineId)));
       if (thread) actions = actions.filter((a) => !(thread.own && ACTIONS[a.id].t3)).map((a) => ({ ...a, primary: false }));
       const sent = followUps[itemId(run.routineId, i)];
@@ -292,7 +285,7 @@ async function sendFollowUp([runId, key], body) {
   } catch (e) {
     throw new HttpError(400, e.message);
   }
-  const ctx = { ...(await contextFor(item, store.routine(run.routineId))), thread: findThread(run.routineId, item, store.seen(), await t3Threads()) };
+  const ctx = { ...(await contextFor(item, store.routine(run.routineId))), thread: findThread(run.routineId, item, store.seen(), await orcaThreads()) };
   let res;
   try {
     res = { ok: true, ...(await followUp(item, ctx, input)) };
@@ -310,9 +303,10 @@ async function sendFollowUp([runId, key], body) {
 }
 
 const routes = [
-  ["GET", /^\/api\/settings$/, () => ({ ...settings(), detectedT3App: (() => { try { return resolveT3App(); } catch { return null; } })() })],
+  ["GET", /^\/api\/settings$/, () => ({ ...settings(), detectedOrcaCli: (() => { try { return resolveOrcaCli({}); } catch { return null; } })() })],
   ["PUT", /^\/api\/settings$/, (_, body) => { try { return saveSettings(body); } catch (e) { throw new HttpError(400, e.message); } }],
-  ["POST", /^\/api\/settings\/check-t3$/, () => checkT3()],
+  ["POST", /^\/api\/settings\/check-orca$/, () => checkOrca()],
+  ["POST", /^\/api\/orca\/terminals\/(term_[\w-]+)\/focus$/, ([handle]) => focusTerminal(handle)],
   ["POST", /^\/api\/settings\/test-notification$/, async () => {
     if (!settings().desktopNotifications) throw new HttpError(400, "Enable and save desktop notifications first");
     await notify("RoutineBar", "This is a test desktop notification from RoutineBar.");
@@ -352,7 +346,7 @@ const routes = [
       const run = mustRun(id);
       const phases = run.repaired ? ["main", "repair"] : ["main"];
       const text = (k) => phases.map((p) => (p === "main" ? "" : `\n--- repair turn ---\n`) + store.text(store.files(id, p)[k])).join("");
-      return { ...run, items: await withActions(run, run.items, await t3Threads()), log: text("log"), err: text("err") };
+      return { ...run, items: await withActions(run, run.items, await orcaThreads()), log: text("log"), err: text("err") };
     },
   ],
   [

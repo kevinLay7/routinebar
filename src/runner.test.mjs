@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 process.env.ROUTINEBAR_HOME = mkdtempSync(join(tmpdir(), "rb-runner-test-"));
-const { agentOutput, parseOutput, startRun, AGENTS, handoffDue } = await import("./runner.mjs");
+const { agentOutput, parseOutput, startRun, AGENTS, handoffDue, linkThreads } = await import("./runner.mjs");
 const store = await import("./store.mjs");
 
 const VALID = 'Done.\n```json\n{"status":"done","summary":"Reviewed 2 PRs","items":[]}\n```';
@@ -152,13 +152,32 @@ test("resolved keys are canonicalized and never include a key the run still repo
   assert.throws(() => parseOutput(output({ resolved: "jira:SOF-2" })), /resolved must be/);
 });
 
-test("an existing thread gets the prompt once per source sha, and again after a day", () => {
+test("an existing Orca session gets the prompt once per source sha, and again after a day", () => {
   const item = { threadPrompt: "fix it", sourceSha: "abc" };
   const at = "2026-11-10T12:00:00.000Z"; const now = Date.parse(at);
-  assert.equal(handoffDue({ threadId: "t" }, item, now), true);
-  assert.equal(handoffDue({ threadId: "t", handoffSha: "abc", handoffAt: at }, item, now + 3600e3), false);
-  assert.equal(handoffDue({ threadId: "t", handoffSha: "old", handoffAt: at }, item, now + 3600e3), true);
-  assert.equal(handoffDue({ threadId: "t", handoffSha: "abc", handoffAt: at }, item, now + 25 * 3600e3), true);
-  assert.equal(handoffDue({ threadId: "t" }, { sourceSha: "abc" }, now), false);
+  const orca = { threadId: "t", editor: "orca" };
+  assert.equal(handoffDue(orca, item, now), true);
+  assert.equal(handoffDue({ ...orca, handoffSha: "abc", handoffAt: at }, item, now + 3600e3), false);
+  assert.equal(handoffDue({ ...orca, handoffSha: "old", handoffAt: at }, item, now + 3600e3), true);
+  assert.equal(handoffDue({ ...orca, handoffSha: "abc", handoffAt: at }, item, now + 25 * 3600e3), true);
+  assert.equal(handoffDue(orca, { sourceSha: "abc" }, now), false);
   assert.equal(handoffDue({ threadId: "t", editor: "cursor" }, item, now), false);
+  assert.equal(handoffDue({ threadId: "t" }, item, now), false, "threads saved by T3 cannot receive follow-ups");
+});
+
+test("a code item gets one Orca session, follow-ups per new sha, and a fresh session once its terminal closes", async () => {
+  const { OrcaError } = await import("./orca.mjs");
+  const routine = { id: "link", cwd: "/repo", t3: { useDefaults: true } };
+  const sent = [], created = [];
+  const create = async (t) => (created.push(t), { threadId: `s${created.length}`, url: `#sessions/s${created.length}`, editor: "orca" });
+  const item = (sha) => ({ key: "pr:acme/app#1", title: "Fix", kind: "code", threadPrompt: `fix ${sha}`, sourceSha: sha });
+  await linkThreads(routine, [item("a")], async (m) => sent.push(m), create);
+  await linkThreads(routine, [item("a")], async (m) => sent.push(m), create);
+  assert.deepEqual([created.length, sent.length], [1, 0], "the seed prompt counts as delivered");
+  const { threads } = await linkThreads(routine, [item("b")], async (m) => sent.push(m), create);
+  assert.deepEqual(sent, [{ threadId: "s1", text: "fix b" }]);
+  assert.equal(threads[0].sent, true);
+  const closed = async () => { throw new OrcaError("terminal_closed", "closed"); };
+  const res = await linkThreads(routine, [item("c")], closed, create);
+  assert.deepEqual([res.blocked, created.length, created[1].prompt, store.seen()["link:pr:acme/app#1"].threadId], [false, 2, "fix c", "s2"]);
 });

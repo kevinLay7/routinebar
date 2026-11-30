@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 const root = mkdtempSync(join(tmpdir(), 'rb-editor-'));
 process.env.ROUTINEBAR_HOME = root;
-const { launchTask, interactiveCommand, session, openSession, sessionScript, PR_RULES } = await import('./editor.mjs');
+const { launchTask, interactiveCommand, session, openSession, sessionScript, sendToSession, isOrcaThread, PR_RULES } = await import('./editor.mjs');
 const { DEFAULT_SETTINGS } = await import('./settings.mjs');
 const { scheduledArgs, parseOutput } = await import('./runner.mjs');
 
@@ -26,27 +26,46 @@ test('VS Code, Cursor and Terminal launch the selected agent with a persistent t
     assert.equal(more.length, calls.length);
   }
 });
-test('T3 receives the resolved settings or an existing routine override', async () => {
-  const calls = [];
-  const deps = { settings: { ...DEFAULT_SETTINGS, defaultAgent: 'codex' }, createThread: async v => { calls.push(v); return { threadId: 'test' }; } };
-  await launchTask({ cwd: root, title: 'Task', prompt: 'Hello', t3: { useDefaults: true } }, deps);
-  assert.equal(calls[0].t3.provider, 'codex');
+const orcaDeps = (settings, calls = []) => ({ settings, startTerminal: async v => (calls.push(v), { handle: 'term_' + calls.length }) });
+test('Orca runs the session script in a terminal and can focus or message it later', async () => {
+  const calls = [], focused = [], sent = [];
+  const launched = await launchTask({ cwd: root, title: 'Fix it', prompt: 'Hello', t3: { useDefaults: true } }, orcaDeps({ ...DEFAULT_SETTINGS, defaultAgent: 'codex' }, calls));
+  assert.deepEqual([launched.editor, launched.url], ['orca', '#sessions/' + launched.threadId]);
+  assert.deepEqual([calls[0].cwd, calls[0].title], [root, 'Fix it']);
+  assert.equal(calls[0].command, `exec '${join(root, 'sessions', launched.threadId + '.command')}'`);
+  const saved = session(launched.threadId);
+  assert.deepEqual([saved.terminal, saved.config.provider], ['term_1', 'codex']);
+  await openSession(launched.threadId, undefined, { focusTerminal: async h => focused.push(h) });
+  assert.deepEqual(focused, ['term_1']);
+  const { OrcaError } = await import('./orca.mjs');
+  const stale = async () => { throw new OrcaError('terminal_closed', 'closed'); };
+  assert.deepEqual(await openSession(launched.threadId, undefined, { focusTerminal: stale, startTerminal: async () => ({ handle: 'term_2' }) }), { ok: true, restarted: true });
+  assert.equal(session(launched.threadId).terminal, 'term_2');
+  const sendToTerminal = async m => sent.push(m);
+  await sendToSession({ threadId: launched.threadId, text: 'Next' }, { sendToTerminal });
+  await sendToSession({ threadId: 'term_x', text: 'Other' }, { sendToTerminal });
+  assert.deepEqual(sent, [{ handle: 'term_2', text: 'Next' }, { handle: 'term_x', text: 'Other' }]);
+  assert.ok(isOrcaThread({ threadId: launched.threadId }));
+  assert.ok(isOrcaThread({ url: 'orca-terminal:term_x' }));
+  assert.ok(!isOrcaThread({ threadId: 'missing', url: 't3-thread://v1/old' }));
+});
+test('an existing routine override wins over settings', async () => {
   const override = { provider: 'claudeAgent', model: 'custom', runtimeMode: 'full-access' };
-  await launchTask({ cwd: root, title: 'Task', prompt: 'Hello', t3: override }, deps);
-  assert.deepEqual(calls[1].t3, override);
+  const launched = await launchTask({ cwd: root, title: 'Task', prompt: 'Hello', t3: override }, orcaDeps({ ...DEFAULT_SETTINGS, defaultAgent: 'codex' }));
+  assert.deepEqual(session(launched.threadId).config, override);
 });
 test('only tasks with an explicit escalation reason launch Opus, including Terminal', async () => {
-  const calls = [];
-  const deps = { settings: DEFAULT_SETTINGS, createThread: async v => { calls.push(v); return { threadId: 'deep' }; } };
+  const deps = orcaDeps(DEFAULT_SETTINGS);
   const reason = 'Concurrent retries create an ambiguous state transition that needs deeper analysis.';
   const parse = escalationReason => parseOutput('```json\n' + JSON.stringify({ status: 'done', summary: 'Found work', items: [{ key: 'jira:APP-1', title: 'Trace race', kind: 'code', escalationReason }] }) + '\n```').items[0];
+  const tasks = [];
   for (const escalationReason of [undefined, '  ', reason]) {
     const item = parse(escalationReason);
-    await launchTask({ cwd: root, title: item.title, prompt: 'Investigate the retry race.', escalationReason: item.escalationReason }, deps);
+    tasks.push(session((await launchTask({ cwd: root, title: item.title, prompt: 'Investigate the retry race.', escalationReason: item.escalationReason }, deps)).threadId));
   }
-  assert.deepEqual(calls.map(c => c.t3.model), ['claude-sonnet-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5']);
-  assert.equal(calls[2].t3.runtimeMode, DEFAULT_SETTINGS.taskPermissions);
-  assert.ok(calls[2].prompt.includes(reason));
+  assert.deepEqual(tasks.map(t => t.config.model), ['claude-sonnet-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5']);
+  assert.equal(tasks[2].config.runtimeMode, DEFAULT_SETTINGS.taskPermissions);
+  assert.ok(tasks[2].prompt.includes(reason));
   const launched = await launchTask({ cwd: root, title: 'Trace race', prompt: 'Investigate.', escalationReason: reason }, { settings: { ...DEFAULT_SETTINGS, editor: 'terminal' }, exec: async () => {} });
   const task = session(launched.threadId);
   assert.equal(task.config.model, 'claude-opus-5-5');

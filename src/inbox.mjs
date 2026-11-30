@@ -50,8 +50,8 @@ export function inboxRuns(runs, dismissed, now = Date.now()) {
 }
 
 // An item's existing thread: one this routine started, else one another routine started for the same PR or ticket,
-// else a live T3 thread the agent named by id prefix, linked to the PR, or titled with the Jira key.
-export function findThread(routineId, item, seen, t3Threads = []) {
+// else a live Orca terminal the agent named by id prefix or titled with the Jira key.
+export function findThread(routineId, item, seen, liveThreads = []) {
   const key = canonicalKey(item);
   const own = seen[`${routineId}:${key}`];
   if (own) return { threadId: own.threadId, url: own.url, own: true };
@@ -59,10 +59,8 @@ export function findThread(routineId, item, seen, t3Threads = []) {
   if (other) return { threadId: other.threadId, url: other.url };
   const text = [item.waitingOn, item.nextStep, item.note, item.title].filter(Boolean).join(" ");
   const prefixes = text.match(/\b[0-9a-f]{8}\b/g) ?? [];
-  const pr = /^pr:(.+)#(\d+)$/.exec(key);
   const jira = /^jira:(.+)$/.exec(key)?.[1];
-  const t = t3Threads.find((t) => prefixes.some((p) => t.id.startsWith(p)))
-    ?? (pr && t3Threads.find((t) => t.pr?.repository?.toLowerCase() === pr[1] && t.pr.number === Number(pr[2])))
-    ?? (jira && t3Threads.find((t) => new RegExp(`\\b${jira}\\b`, "i").test(t.title)));
-  return t ? { threadId: t.id, url: `t3-thread://v1/${t.id}`, title: t.title } : null;
+  const t = liveThreads.find((t) => prefixes.some((p) => t.id.replace(/^term_/, "").startsWith(p)))
+    ?? (jira && liveThreads.find((t) => new RegExp(`\\b${jira}\\b`, "i").test(t.title)));
+  return t ? { threadId: t.id, url: t.url, title: t.title } : null;
 }

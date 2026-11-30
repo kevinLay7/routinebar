@@ -54,7 +54,7 @@ test("applicable actions per item, primary marked with *", async () => {
   assert.deepEqual(await ids({ key: "jira:SOF-42", kind: "code", url }, null), ["start-in-t3*", "open", "move-to-t3"]);
   assert.deepEqual(await ids({ key: "misc", kind: "needs_you" }, null), ["move-to-t3"]);
   const noRepo = await listActions({ key: "misc", kind: "needs_you" }, { routine, ref: parseKey("misc"), mine: null });
-  assert.deepEqual(noRepo, [{ id: "move-to-t3", label: "Move to T3", needsConfirm: true, primary: false }]);
+  assert.deepEqual(noRepo, [{ id: "move-to-t3", label: "Move to Orca", needsConfirm: true, primary: false }]);
 });
 
 test("waiting PRs do not ask for review or make merge the primary action", async () => {
@@ -124,7 +124,7 @@ test("unknown PR hosts do not offer GitHub mutations", async () => {
   }
 });
 
-test("T3 actions create one thread per item and reuse it through seen.json", async () => {
+test("task actions create one session per item and reuse it through seen.json", async () => {
   const calls = [];
   const createThread = async (args) => (calls.push(args), { threadId: "t-1", url: "http://t3/env/t-1" });
   const item = { key: "jira:SOF-42", kind: "code", title: "Fix login", repoPath: "/tmp/repo" };
@@ -165,21 +165,26 @@ test("a new thread's prompt carries the item context and the choice", () => {
   for (const part of ["Approve the prod index fix", "Problem:\nLookups are slow", "- Ship PR 1166 (recommended): and drop the unused index", "t3-thread://v1/old", "I chose: Ship PR 1166\nand drop the unused index", "Additional instructions: Do it off-hours"]) assert.ok(prompt.includes(part), part);
 });
 
-test("follow-up continues the T3 thread, or starts a new one with the chosen agent", async () => {
+test("follow-up continues the Orca session, or starts a new one with the chosen agent", async () => {
   const sent = [], created = [];
-  const deps = { sendMessage: async (m) => sent.push(m), createThread: async (t) => (created.push(t), { threadId: "new", url: "t3-thread://v1/new" }), settings: { codexModel: "gpt-x", taskPermissions: "auto" } };
-  const ctx = { routine: { ...routine, cwd: dir }, ref: { type: "jira", issue: "SOF-1040" }, thread: { threadId: "old", url: "t3-thread://v1/old" } };
+  const deps = { sendMessage: async (m) => sent.push(m), isOrcaThread: (t) => t.url === "orca-terminal:old", createThread: async (t) => (created.push(t), { threadId: "new", url: "#sessions/new" }), settings: { codexModel: "gpt-x", taskPermissions: "auto" } };
+  const ctx = { routine: { ...routine, cwd: dir }, ref: { type: "jira", issue: "SOF-1040" }, thread: { threadId: "old", url: "orca-terminal:old" } };
   const input = { choice: decision.details.options[1], instructions: "", agent: "thread" };
-  assert.equal((await followUp(decision, ctx, input, deps)).threadUrl, "t3-thread://v1/old");
+  assert.equal((await followUp(decision, ctx, input, deps)).threadUrl, "orca-terminal:old");
   assert.deepEqual(sent, [{ threadId: "old", text: "I chose: Drop the index now\n\nCarry out this option.\n\n" + PR_RULES }]);
   assert.equal(created.length, 0);
 
   const res = await followUp(decision, ctx, { ...input, agent: "codex" }, deps);
-  assert.equal(res.threadUrl, "t3-thread://v1/new");
+  assert.equal(res.threadUrl, "#sessions/new");
   assert.deepEqual(created[0].t3, { provider: "codex", model: "gpt-x", runtimeMode: "auto" });
   assert.equal(created[0].cwd, dir);
   assert.equal(store.seen()["r1:jira:SOF-1040"].threadId, "new");
 
   await followUp(decision, { ...ctx, thread: { threadId: "s", url: "#sessions/s" } }, input, deps);
   assert.deepEqual(created[1].t3, routine.t3);
+
+  const { OrcaError } = await import("./orca.mjs");
+  const closed = { ...deps, sendMessage: async () => { throw new OrcaError("terminal_closed", "closed"); } };
+  assert.equal((await followUp(decision, ctx, input, closed)).threadUrl, "#sessions/new", "a closed terminal starts a new session");
+  assert.equal(created.length, 3);
 });

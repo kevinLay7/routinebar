@@ -62,20 +62,18 @@ test("a dismissed waiting PR returns when it becomes the user's review or action
   }
 });
 
-test("findThread prefers this routine's thread, then another routine's, then T3 threads", async () => {
+test("findThread prefers this routine's thread, then another routine's, then live Orca terminals", async () => {
   const { findThread } = await import("./inbox.mjs");
   const seen = { "a:jira:SOF-1": { threadId: "t1", url: "u1" }, "b:jira:SOF-2": { threadId: "t2", url: "u2" } };
-  const t3 = [
-    { id: "a7348e01-0000", title: "Deploy fix", pr: null },
-    { id: "bbbb0000-0000", title: "Review", pr: { repository: "Acme/Store", number: 512 } },
-    { id: "cccc0000-0000", title: "std-9: coupon lookup", pr: null },
+  const live = [
+    { id: "term_a7348e01-0000", title: "Deploy fix", url: "orca-terminal:term_a7348e01-0000" },
+    { id: "term_cccc0000-0000", title: "std-9: coupon lookup", url: "orca-terminal:term_cccc0000-0000" },
   ];
-  assert.deepEqual(findThread("a", { key: "jira:SOF-1" }, seen, t3), { threadId: "t1", url: "u1", own: true });
-  assert.deepEqual(findThread("a", { key: "jira:SOF-2" }, seen, t3), { threadId: "t2", url: "u2" });
-  assert.equal(findThread("a", { key: "jira:SOF-3", waitingOn: "CI / T3 thread a7348e01" }, seen, t3).threadId, "a7348e01-0000");
-  assert.equal(findThread("a", { key: "pr:acme/store#512" }, seen, t3).threadId, "bbbb0000-0000");
-  assert.deepEqual(findThread("a", { key: "jira:STD-9" }, seen, t3), { threadId: "cccc0000-0000", url: "t3-thread://v1/cccc0000-0000", title: "std-9: coupon lookup" });
-  assert.equal(findThread("a", { key: "jira:STD-99" }, seen, t3), null);
+  assert.deepEqual(findThread("a", { key: "jira:SOF-1" }, seen, live), { threadId: "t1", url: "u1", own: true });
+  assert.deepEqual(findThread("a", { key: "jira:SOF-2" }, seen, live), { threadId: "t2", url: "u2" });
+  assert.equal(findThread("a", { key: "jira:SOF-3", waitingOn: "CI / Orca terminal a7348e01" }, seen, live).threadId, "term_a7348e01-0000");
+  assert.deepEqual(findThread("a", { key: "jira:STD-9" }, seen, live), { threadId: "term_cccc0000-0000", url: "orca-terminal:term_cccc0000-0000", title: "std-9: coupon lookup" });
+  assert.equal(findThread("a", { key: "jira:STD-99" }, seen, live), null);
 });
 
 const jira = (n, extra = {}) => ({ key: `jira:SOF-${n}`, title: `SOF-${n}`, kind: "needs_you", attention: "action", nextStep: "Decide", ...extra });

@@ -1,6 +1,6 @@
 # RoutineBar
 
-A local scheduler for agent routines on macOS. Each routine runs a coding agent (Claude Code, Codex, or any shell command) on a cron schedule, collects what needs your attention into an inbox, and opens a T3 thread for each code task. A menu bar item shows the inbox count.
+A local scheduler for agent routines on macOS. Each routine runs a coding agent (Claude Code, Codex, or any shell command) on a cron schedule, collects what needs your attention into an inbox, and starts a coding session in Orca for each code task. A menu bar item shows the inbox count.
 
 Node 24, no npm dependencies. Data lives in `~/.routinebar/`.
 
@@ -36,7 +36,7 @@ Only messages already downloaded by Teams are covered. Open the chat in the Mac 
 Write the prompt as a task for an agent working in the routine's directory. Say what to look at, what to never do (merge, post, push to main), and how each finding maps to an item:
 
 - `needs_you`: something you must look at or decide. Shows in the inbox.
-- `code`: work a coding agent can do. RoutineBar opens one T3 thread per item in `repoPath` (or the routine's directory) seeded with `threadPrompt`.
+- `code`: work a coding agent can do. RoutineBar starts one Orca session per item in `repoPath` (or the routine's directory) seeded with `threadPrompt`.
 - `fyi`: recorded in the run, kept out of the inbox.
 
 Each item also describes whose turn it is:
@@ -78,15 +78,15 @@ A non-zero exit, a timeout (30 min), or a missing or malformed block marks the r
 
 The installed autopilot uses `bin/jira-autopilot-poll.mjs` (copied to `~/.claude/jira-autopilot/`) with the machine's authenticated TWG CLI. The helper verifies Kevin's account before querying the exact In Progress statuses in open sprints. Authentication errors, malformed responses, and possibly truncated results block reconciliation rather than appearing as zero tickets. Test with `node bin/jira-autopilot-poll.mjs`.
 
-The routine processes every eligible ticket, with an atomic claim and a separate T3 worktree/thread for each. Existing work is skipped with evidence. Ticket-specific blocks allow the remaining tickets to proceed. `bin/t3-handoff.mjs` mirrors the installed handoff helper and supports the installed T3 Beta app and orchestration protocol 2.
+The routine processes every eligible ticket, with an atomic claim and a separate Orca worktree and agent terminal for each. Existing work is skipped with evidence. Ticket-specific blocks allow the remaining tickets to proceed. `bin/orca-handoff.mjs` mirrors the installed handoff helper (`~/.claude/jira-autopilot/orca-handoff.mjs`): it creates the worktree with `orca worktree create`, links the Jira key when Orca has a Jira site, and runs Claude with full access in an Orca terminal. `--probe` checks Orca without creating anything.
 
 The shared [PR lifecycle policy](PR_WORKFLOW.md) governs review gates, rebasing onto current master, squash auto-merge of eligible own PRs, and Jira status synchronization. PR monitoring, Jira autopilot, SOF review, and new coding/follow-up sessions use the same policy. The installer copies it to `~/.routinebar/pr-workflow.md` for installed handoff helpers.
 
 ## Editor and agent settings
 
-Open **Settings** to choose T3, VS Code, Cursor, or Terminal for coding tasks. T3 starts an agent thread. VS Code and Cursor open the project folder and start the selected agent in macOS Terminal; Terminal starts the agent directly. Non-T3 sessions have a saved prompt page in RoutineBar where you can start another session.
+Open **Settings** to choose Orca, VS Code, Cursor, or Terminal for coding tasks. Orca starts the selected agent in an Orca terminal in the task's repo, and routine follow-ups are sent to that terminal while it is open. VS Code and Cursor open the project folder and start the selected agent in macOS Terminal; Terminal starts the agent directly. Every session has a saved prompt page in RoutineBar; for Orca it brings the terminal forward, or starts a new one if it has closed.
 
-Settings also contains the default agent, Claude/Codex models, coding permissions, background-check permissions, CLI executable paths, and an optional T3 application path. T3 detects the current app name automatically; **Check connection** verifies it without starting a task. CLI paths accept an executable name on your login PATH or an absolute path, without arguments.
+Settings also contains the default agent, Claude/Codex models, coding permissions, background-check permissions, CLI executable paths, and an optional Orca CLI path (default: the CLI bundled in `/Applications/Orca.app`). **Check connection** verifies Orca is reachable without starting a task. CLI paths accept an executable name on your login PATH or an absolute path, without arguments.
 
 New routines use these defaults. Existing routines retain their agent/model choices; enable **Use the agent and permission defaults from Settings** under **When code is needed** to opt a routine into shared coding defaults. The editor selection and background-check permissions apply globally. Changes affect subsequent launches; running sessions keep their current configuration. Custom shell routines manage their own permissions.
 

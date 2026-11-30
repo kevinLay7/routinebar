@@ -372,7 +372,7 @@ async function startRoutine(path) {
 
 let toastTimer;
 function toast(msg, link) {
-  $("#toast").innerHTML = esc(msg) + (link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Open session</a>` : "");
+  $("#toast").innerHTML = esc(msg) + (link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${threadLabel(link)}</a>` : "");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => ($("#toast").textContent = ""), link ? 8000 : 3500);
 }
@@ -513,7 +513,7 @@ const INBOX_GROUPS = [["review", "PRs to review"], ["decide", "Decisions"], ["ap
 
 const ASK_LABEL = { review: "Review", decide: "Decide", approve: "Approve", continue: "Continue", do: "To do", run: "Check run" };
 
-const threadLabel = (url) => (url.startsWith("#sessions/") ? "Open session" : "Open thread");
+const threadLabel = (url) => (url.startsWith("#sessions/") || url.startsWith("orca-terminal:") ? "Open session" : "Open thread");
 
 function inboxRow({ e, item, thread: started, key }) {
   const thread = started || item?.thread;
@@ -674,7 +674,7 @@ async function openConfirm(row, a) {
   let p;
   try { p = await post(`${actionUrl(row.dataset.run, item.key, a.id)}/preview`); } catch (e) { body.innerHTML = ""; status.innerHTML = `<span class="state failed">Couldn't load</span> ${esc(e.message)}`; return; }
   if (p.needsPath) {
-    body.innerHTML = `<div class="field" style="margin-bottom:var(--s5)"><label for="actRepo">Local repo</label><select id="actRepo" class="wide">${(p.repos ?? []).map((r) => `<option value="${esc(r)}">${esc(r)}</option>`).join("")}<option value="">Other path…</option></select><input id="actPath" class="wide mono-in" placeholder="/Users/you/Projects/repo" spellcheck="false" autocomplete="off" ${p.repos?.length ? "hidden" : ""}><span class="help">No local clone matched this item. Pick a repo from T3 or ~/Projects.</span></div>`;
+    body.innerHTML = `<div class="field" style="margin-bottom:var(--s5)"><label for="actRepo">Local repo</label><select id="actRepo" class="wide">${(p.repos ?? []).map((r) => `<option value="${esc(r)}">${esc(r)}</option>`).join("")}<option value="">Other path…</option></select><input id="actPath" class="wide mono-in" placeholder="/Users/you/Projects/repo" spellcheck="false" autocomplete="off" ${p.repos?.length ? "hidden" : ""}><span class="help">No local clone matched this item. Pick a repo from Orca or ~/Projects.</span></div>`;
     $("#actRepo").onchange = (ev) => { $("#actPath").hidden = !!ev.target.value; if (!ev.target.value) $("#actPath").focus(); };
   } else if (p.reuse || p.repoPath) {
     body.innerHTML = `<p style="margin:0 0 var(--s5)">${p.reuse ? "This item already has a thread; it opens again." : `The task opens in <span class="mono">${esc(p.repoPath)}</span>.`}</p>`;
@@ -902,8 +902,8 @@ const followDrafts = new Map();
 function followUpSec(item, thread, key) {
   const opts = item.details?.options ?? [];
   const draft = followDrafts.get(key) ?? {};
-  const inThread = thread?.url?.startsWith("t3-thread://");
-  const agents = [inThread && ["thread", `This thread${thread.title ? `: ${thread.title}` : ""}`], ["default", "New thread, routine's agent"], ["claude", "New Claude thread"], ["codex", "New Codex thread"]].filter(Boolean);
+  const inThread = thread && !thread.url?.startsWith("t3-thread://");
+  const agents = [inThread && ["thread", `This thread${thread.title ? `: ${thread.title}` : ""}`], ["default", "New session, routine's agent"], ["claude", "New Claude session"], ["codex", "New Codex session"]].filter(Boolean);
   const agent = draft.agent ?? agents[0][0];
   const sent = item.followUp;
   return sec(opts.length ? "Options" : "Follow up", `<div class="follow" data-follow="${esc(key)}">
@@ -1040,7 +1040,20 @@ document.addEventListener("keydown", (ev) => {
 });
 
 // O opens the thing a row is about: its thread, else its link, else its run.
-const openRow = ({ dataset: { open: url } }) => (url.startsWith("#") ? (location.hash = url) : window.open(url, "_blank", "noopener"));
+async function openUrl(url) {
+  if (url.startsWith("#")) return (location.hash = url);
+  if (!url.startsWith("orca-terminal:")) return window.open(url, "_blank", "noopener");
+  try { await post(`/api/orca/terminals/${encodeURIComponent(url.slice("orca-terminal:".length))}/focus`); }
+  catch (e) { toast(e.message); }
+}
+const openRow = ({ dataset: { open: url } }) => openUrl(url);
+// Session links would otherwise open a blank browser tab, so bring the Orca terminal forward instead.
+document.addEventListener("click", (ev) => {
+  const a = ev.target.closest?.('a[href^="orca-terminal:"]');
+  if (!a || ev.defaultPrevented) return;
+  ev.preventDefault();
+  openUrl(a.getAttribute("href"));
+}, true);
 
 /* Routines */
 views.routines = async (el, id) => {
@@ -1209,7 +1222,7 @@ views.worklog = async (el) => {
 };
 
 const KIND = { needs_you: "Needs you", code: "Code", fyi: "FYI" };
-const ACTION_LABEL = { merge: "Merge", approve: "Approve", "rerun-checks": "Re-run checks", "review-in-t3": "Review in T3", "start-in-t3": "Start in T3", "address-comments": "Address comments", "move-to-t3": "Move to T3", "follow-up": "Follow-up" };
+const ACTION_LABEL = { merge: "Merge", approve: "Approve", "rerun-checks": "Re-run checks", "review-in-t3": "Review in Orca", "start-in-t3": "Start in Orca", "address-comments": "Address comments", "move-to-t3": "Move to Orca", "follow-up": "Follow-up" };
 const historyHtml = (h = []) => h.length ? `<ul class="notes history">${h.map((x) => `<li>${esc(ACTION_LABEL[x.action] ?? x.action)}${x.ok ? "" : " failed"}: ${esc(x.message)} · ${timeEl(x.at)}${x.threadUrl ? ` · <a href="${esc(x.threadUrl)}" target="_blank" rel="noopener">Thread</a>` : ""}</li>`).join("")}</ul>` : "";
 async function runDetail(el, id) {
   const [run, routines] = await Promise.all([api(`/api/runs/${encodeURIComponent(id)}`), api("/api/routines")]);
@@ -1233,8 +1246,8 @@ async function runDetail(el, id) {
         ${rowError(`${run.id}|${i.key}`)}${historyHtml(i.history)}</div>
       ${i.actions.length ? `<div class="row-actions">${itemActions(run.id, i, "", i.thread?.url ?? run.threads.find((t) => t.key === i.key)?.url)}</div>` : ""}
     </li>`).join("")}</ul></section>` : ""}
-    ${run.threads.length ? `<section class="group"><h2 class="group-head caps">T3 threads</h2><ul class="list">${run.threads.map((t) => `<li class="row">
-      <div class="row-main"><div class="row-title mono" style="font-size:var(--t-sm)">${esc(t.key)}</div><div class="row-meta"><span>${t.reused ? "Existing thread, linked again" : "New thread"}</span></div></div>
+    ${run.threads.length ? `<section class="group"><h2 class="group-head caps">Coding sessions</h2><ul class="list">${run.threads.map((t) => `<li class="row">
+      <div class="row-main"><div class="row-title mono" style="font-size:var(--t-sm)">${esc(t.key)}</div><div class="row-meta"><span>${t.reused ? "Existing session, linked again" : "New session"}</span></div></div>
       <div class="row-actions"><a class="btn" href="${esc(t.url)}" target="_blank" rel="noopener">${threadLabel(t.url)}</a></div></li>`).join("")}</ul></section>` : ""}
     <details class="disclosure"><summary>Raw log</summary><pre class="log">${esc(run.log) || "(empty)"}</pre></details>
     ${run.err ? `<details class="disclosure"><summary>Errors and warnings</summary><pre class="log">${esc(run.err)}</pre></details>` : ""}`;
@@ -1567,10 +1580,10 @@ views.settings = async (el) => {
   el.innerHTML = `<form id="settingsForm">
     <div class="page-head"><div class="grow"><h1 class="headline">Settings</h1><p class="sub">Where coding tasks open and how your agents run on this Mac.</p></div></div>
     <section class="sect"><div class="sect-head"><h2>Editor</h2><p>Applies to code tasks from routines and inbox actions.</p></div><div class="sect-body">
-      <div class="field"><label for="editorChoice">Open coding tasks in</label><select id="editorChoice">${options([['t3', 'T3'], ['vscode', 'VS Code'], ['cursor', 'Cursor'], ['terminal', 'Terminal']], prefs.editor)}</select><span class="help" id="editorHelp"></span></div>
-      <div id="t3Connection" class="sect-body">${field('t3AppPath', 'T3 application path', 'Leave empty to detect T3 automatically. Use an absolute path ending in .app to choose another install.')}
-        <span class="help">Detected: ${esc(prefs.detectedT3App || 'No T3 installation found')}</span>
-        <div class="inline"><button type="button" class="btn" id="checkT3">Check connection</button><span class="help" id="t3Status" role="status"></span></div>
+      <div class="field"><label for="editorChoice">Open coding tasks in</label><select id="editorChoice">${options([['orca', 'Orca'], ['vscode', 'VS Code'], ['cursor', 'Cursor'], ['terminal', 'Terminal']], prefs.editor)}</select><span class="help" id="editorHelp"></span></div>
+      <div id="orcaConnection" class="sect-body">${field('orcaCliPath', 'Orca CLI path', 'Leave empty to use the CLI bundled with Orca.app. Use an absolute path to choose another.')}
+        <span class="help">Detected: ${esc(prefs.detectedOrcaCli || 'No Orca installation found')}</span>
+        <div class="inline"><button type="button" class="btn" id="checkOrca">Check connection</button><span class="help" id="orcaStatus" role="status"></span></div>
       </div>
     </div></section>
     <section class="sect"><div class="sect-head"><h2>Agent defaults</h2><p>Used by new routines and code tasks set to use Settings defaults. Existing routine overrides stay in effect.</p></div><div class="sect-body">
@@ -1596,16 +1609,16 @@ views.settings = async (el) => {
   </form>`;
   const form = $('#settingsForm', el);
   const value = id => $('#' + id, form).value;
-  const body = () => ({ editor: value('editorChoice'), desktopNotifications: $('#desktopNotifications', form).checked, notificationMode: value('notificationMode'), ...Object.fromEntries(['t3AppPath','defaultAgent','claudeModel','scheduledClaudeModel','codexModel','taskPermissions','scheduledPermissions','claudeCommand','codexCommand'].map(k => [k, value(k).trim()])) });
+  const body = () => ({ editor: value('editorChoice'), desktopNotifications: $('#desktopNotifications', form).checked, notificationMode: value('notificationMode'), ...Object.fromEntries(['orcaCliPath','defaultAgent','claudeModel','scheduledClaudeModel','codexModel','taskPermissions','scheduledPermissions','claudeCommand','codexCommand'].map(k => [k, value(k).trim()])) });
   let initial = JSON.stringify(body());
   const sync = () => {
-    const t3 = value('editorChoice') === 't3';
-    $('#t3Connection', form).hidden = !t3;
-    $('#editorHelp', form).textContent = t3 ? 'T3 opens an agent thread directly.' : value('editorChoice') === 'terminal' ? 'Starts an interactive Claude or Codex session in macOS Terminal with the task prompt.' : 'Opens the project in this editor and starts Claude or Codex in macOS Terminal with the task prompt.';
+    const orca = value('editorChoice') === 'orca';
+    $('#orcaConnection', form).hidden = !orca;
+    $('#editorHelp', form).textContent = orca ? 'Starts Claude or Codex in an Orca terminal in the task\'s repo, with the task prompt and these permissions. Routine follow-ups are sent to that terminal.' : value('editorChoice') === 'terminal' ? 'Starts an interactive Claude or Codex session in macOS Terminal with the task prompt.' : 'Opens the project in this editor and starts Claude or Codex in macOS Terminal with the task prompt.';
     $('#taskPermissionHelp', form).textContent = value('taskPermissions') === 'full-access' ? 'Allows edits and commands without asking.' : value('taskPermissions') === 'auto' ? 'The agent runs what it judges safe and asks about the rest.' : value('taskPermissions') === 'auto-accept-edits' ? 'Claude accepts file edits automatically. Codex uses workspace write access and asks for command approvals.' : 'Claude asks before edits and commands. Codex starts read only and can request approval for changes.';
     dirty = initial !== JSON.stringify(body());
     $('#saveSettings', form).disabled = !dirty;
-    $('#checkT3', form).disabled = dirty;
+    $('#checkOrca', form).disabled = dirty;
     $('#testNotification', form).disabled = dirty || !$('#desktopNotifications', form).checked;
     $('#notificationMode', form).disabled = !$('#desktopNotifications', form).checked;
     $('#settingsStatus', form).textContent = dirty ? 'Unsaved changes. Save before checking the connection.' : '';
@@ -1615,10 +1628,10 @@ views.settings = async (el) => {
   $('#scheduledClaudeModel', form).setAttribute('list', 'settingsClaudeModels');
   $('#codexModel', form).setAttribute('list', 'settingsCodexModels');
   form.insertAdjacentHTML('beforeend', `<datalist id="settingsClaudeModels">${models.t3.claudeAgent.map(v=>`<option value="${esc(v)}">`).join('')}</datalist><datalist id="settingsCodexModels">${models.t3.codex.map(v=>`<option value="${esc(v)}">`).join('')}</datalist>`);
-  $('#checkT3', form).onclick = async () => {
-    const button = $('#checkT3', form), status = $('#t3Status', form);
-    button.disabled = true; status.textContent = 'Connecting to T3…';
-    try { const result = await post('/api/settings/check-t3'); status.textContent = result.ok ? 'Connected to T3' : 'Could not connect'; }
+  $('#checkOrca', form).onclick = async () => {
+    const button = $('#checkOrca', form), status = $('#orcaStatus', form);
+    button.disabled = true; status.textContent = 'Connecting to Orca…';
+    try { const result = await post('/api/settings/check-orca'); status.textContent = result.ok ? `Connected to Orca ${result.version ?? ''}`.trim() : 'Could not connect'; }
     catch (e) { status.textContent = e.message; }
     finally { button.disabled = dirty; }
   };
@@ -1639,12 +1652,12 @@ views.settings = async (el) => {
 };
 views.sessions = async (el, id) => {
   const task = await api(`/api/sessions/${encodeURIComponent(id)}`);
-  el.innerHTML = `<div class="page-head"><div class="grow"><a class="back" href="#inbox">← Inbox</a><h1 class="headline">${esc(task.title)}</h1><p class="sub">Opened in ${esc(({vscode:'VS Code',cursor:'Cursor',terminal:'Terminal'})[task.editor])} on this Mac · ${timeEl(task.createdAt)}</p></div></div>
-    <section class="sect"><div class="sect-head"><h2>Agent session</h2><p>Continue in the Terminal window on your Mac.</p></div><div class="sect-body"><p>${esc(task.config.provider === 'claudeAgent' ? 'Claude' : 'Codex')} · <span class="mono">${esc(task.config.model)}</span></p><p class="mono">${esc(task.cwd)}</p><div><button class="btn" id="reopenSession">Start another session</button></div><span class="help">Opens another Terminal session with this task's original prompt and permissions.</span><p id="sessionStatus" role="status"></p></div></section>
+  el.innerHTML = `<div class="page-head"><div class="grow"><a class="back" href="#inbox">← Inbox</a><h1 class="headline">${esc(task.title)}</h1><p class="sub">Opened in ${esc(({orca:'Orca',vscode:'VS Code',cursor:'Cursor',terminal:'Terminal'})[task.editor])} on this Mac · ${timeEl(task.createdAt)}</p></div></div>
+    <section class="sect"><div class="sect-head"><h2>Agent session</h2><p>${task.editor === 'orca' ? 'Continue in its Orca terminal.' : 'Continue in the Terminal window on your Mac.'}</p></div><div class="sect-body"><p>${esc(task.config.provider === 'claudeAgent' ? 'Claude' : 'Codex')} · <span class="mono">${esc(task.config.model)}</span></p><p class="mono">${esc(task.cwd)}</p><div><button class="btn" id="reopenSession">${task.editor === 'orca' ? 'Show in Orca' : 'Start another session'}</button></div><span class="help">${task.editor === 'orca' ? 'Brings its terminal forward, or starts a new one with the original prompt and permissions if it has closed.' : "Opens another Terminal session with this task's original prompt and permissions."}</span><p id="sessionStatus" role="status"></p></div></section>
     <section class="sect"><div class="sect-head"><h2>Task prompt</h2></div><div class="sect-body"><pre class="log">${esc(task.prompt)}</pre></div></section>`;
   $('#reopenSession', el).onclick = async ev => {
     ev.target.disabled = true;
-    try { await post(`/api/sessions/${encodeURIComponent(id)}/open`); $('#sessionStatus', el).textContent = 'Opened on your Mac'; }
+    try { const r = await post(`/api/sessions/${encodeURIComponent(id)}/open`); $('#sessionStatus', el).textContent = r.restarted ? 'Its terminal had closed, so a new one started in Orca' : 'Opened on your Mac'; }
     catch(e) { $('#sessionStatus', el).textContent = e.message; }
     finally { ev.target.disabled = false; }
   };

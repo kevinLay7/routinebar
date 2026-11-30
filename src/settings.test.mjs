@@ -17,8 +17,13 @@ test('settings persist editor, CLI choices, model and permission defaults', () =
 });
 test('invalid editor, commands, modes and app paths do not change saved settings', () => {
   const before = settings();
-  for (const change of [{ editor: 'unknown' }, { claudeCommand: 'claude --foo' }, { codexCommand: 'codex\nanything' }, { taskPermissions: 'yes' }, { t3AppPath: 'T3.app' }, { other: true }]) assert.throws(() => saveSettings({ ...before, ...change }));
+  for (const change of [{ editor: 'unknown' }, { claudeCommand: 'claude --foo' }, { codexCommand: 'codex\nanything' }, { taskPermissions: 'yes' }, { orcaCliPath: 'bin/orca' }, { editor: 't3' }, { other: true }]) assert.throws(() => saveSettings({ ...before, ...change }));
   assert.deepEqual(settings(), before);
-  assert.equal(validateSettings({ ...before, t3AppPath: '/Applications/T3.app' }).t3AppPath, '/Applications/T3.app');
+  assert.equal(validateSettings({ ...before, orcaCliPath: '/opt/orca' }).orcaCliPath, '/opt/orca');
+});
+test('settings saved for T3 load as Orca', async () => {
+  const { writeFileSync } = await import('node:fs');
+  writeFileSync(join(root, 'settings.json'), JSON.stringify({ ...DEFAULT_SETTINGS, orcaCliPath: undefined, editor: 't3', t3AppPath: '/Applications/T3.app' }));
+  assert.deepEqual(settings(), DEFAULT_SETTINGS);
 });
 test.after(() => rmSync(root, { recursive: true, force: true }));

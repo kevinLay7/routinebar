@@ -2,8 +2,8 @@ import { spawn, execFileSync } from "node:child_process";
 import { openSync, closeSync, existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as store from "./store.mjs";
-import { T3Down, sendMessage } from "./t3.mjs";
-import { launchTask as createThread } from "./editor.mjs";
+import { OrcaDown } from "./orca.mjs";
+import { launchTask as createThread, sendToSession } from "./editor.mjs";
 import { settings } from "./settings.mjs";
 import { canonicalKey, openItems, isDismissed } from "./inbox.mjs";
 import { notify, notificationFor } from "./notifications.mjs";
@@ -172,15 +172,16 @@ function readResult(agent, f) {
 }
 
 const RESEND_MS = 24 * 3600e3;
-// A T3 thread that already exists gets the new prompt once per PR head, and again if a day passes with no new head.
+// An Orca session that already exists gets the new prompt once per PR head, and again if a day passes with no new head.
+// A session whose terminal has closed is replaced by a new one seeded with the prompt.
 export function handoffDue(known, item, now = Date.now()) {
-  if (!item.threadPrompt || (known.editor ?? "t3") !== "t3") return false;
+  if (!item.threadPrompt || known.editor !== "orca") return false;
   if (!known.handoffAt) return true;
   if ((item.sourceSha ?? null) !== (known.handoffSha ?? null)) return true;
   return now - Date.parse(known.handoffAt) > RESEND_MS;
 }
 
-export async function linkThreads(routine, items, send = sendMessage) {
+export async function linkThreads(routine, items, send = sendToSession, create = createThread) {
   const threads = [];
   let blocked = false;
   for (const item of items.filter((i) => i.kind === "code")) {
@@ -188,25 +189,29 @@ export async function linkThreads(routine, items, send = sendMessage) {
     const known = store.seen()[id];
     if (known) {
       const thread = { key: item.key, threadId: known.threadId, url: known.url, reused: true };
-      threads.push(thread);
-      if (!handoffDue(known, item)) continue;
+      if (!handoffDue(known, item)) { threads.push(thread); continue; }
       try {
         await send({ threadId: known.threadId, text: item.threadPrompt });
         store.markSeen(id, { ...known, handoffSha: item.sourceSha ?? null, handoffAt: new Date().toISOString() });
-        thread.sent = true;
+        threads.push({ ...thread, sent: true });
+        continue;
       } catch (e) {
-        blocked = true;
-        item.note = e instanceof T3Down ? "T3 not running; follow-up not sent" : `Follow-up not sent: ${e.message}`;
+        if (e.code !== "terminal_closed") {
+          threads.push(thread);
+          blocked = true;
+          item.note = e instanceof OrcaDown ? "Orca not running; follow-up not sent" : `Follow-up not sent: ${e.message}`;
+          continue;
+        }
       }
-      continue;
     }
     try {
-      const t = await createThread({ cwd: item.repoPath ?? routine.cwd, title: item.title, prompt: item.threadPrompt ?? item.title, t3: routine.t3, escalationReason: item.escalationReason });
-      store.markSeen(id, { ...t, createdAt: new Date().toISOString() });
+      const t = await create({ cwd: item.repoPath ?? routine.cwd, title: item.title, prompt: item.threadPrompt ?? item.title, t3: routine.t3, escalationReason: item.escalationReason });
+      const at = new Date().toISOString();
+      store.markSeen(id, { ...t, createdAt: at, ...(item.threadPrompt && { handoffSha: item.sourceSha ?? null, handoffAt: at }) });
       threads.push({ key: item.key, ...t, reused: false });
     } catch (e) {
       blocked = true;
-      item.note = e instanceof T3Down ? "T3 not running; thread not created" : `Thread not created: ${e.message}`;
+      item.note = e instanceof OrcaDown ? "Orca not running; session not started" : `Thread not created: ${e.message}`;
     }
   }
   return { threads, blocked };

@@ -2,8 +2,8 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import * as store from "./store.mjs";
-import { T3Down, projectRoots, sendMessage } from "./t3.mjs";
-import { launchTask, editorName, PR_RULES } from "./editor.mjs";
+import { OrcaDown, orcaRepoRoots } from "./orca.mjs";
+import { launchTask, editorName, sendToSession, isOrcaThread, PR_RULES } from "./editor.mjs";
 import { localClone, localRepos } from "./importers.mjs";
 import { loginPath } from "./runner.mjs";
 import { settings } from "./settings.mjs";
@@ -100,10 +100,10 @@ const seenId = (item, ctx) => itemId(ctx.routine.id, item);
 // ~/Projects and ~/projects are the same folder on macOS, so dedupe case-insensitively.
 async function repoChoices() {
   const seen = new Set();
-  return [...(await projectRoots()), ...localRepos()].filter((p) => isGitRepo(p) && !seen.has(p.toLowerCase()) && seen.add(p.toLowerCase()));
+  return [...(await orcaRepoRoots()), ...localRepos()].filter((p) => isGitRepo(p) && !seen.has(p.toLowerCase()) && seen.add(p.toLowerCase()));
 }
 
-// T3 actions share the runner's seen.json key, so any thread already made for this item is reused.
+// Task actions share the runner's seen.json key, so any thread already made for this item is reused.
 function t3Action(label, applies, prompt) {
   return {
     label,
@@ -124,10 +124,10 @@ function t3Action(label, applies, prompt) {
       try {
         t = await (ctx.createThread ?? launchTask)({ cwd, title: item.title, prompt: prompt(item, ctx.ref), t3: ctx.routine.t3, escalationReason: item.escalationReason });
       } catch (e) {
-        throw e instanceof T3Down ? new Error("T3 is not running; thread not created") : e;
+        throw e instanceof OrcaDown ? new Error("Orca is not running; session not started") : e;
       }
       store.markSeen(seenId(item, ctx), { ...t, createdAt: new Date().toISOString() });
-      return { message: t.editor && t.editor !== "t3" ? `Opened in ${editorName()}` : "Thread started", threadId: t.threadId, threadUrl: t.url, reused: false };
+      return { message: t.editor ? `Opened in ${editorName()}` : "Thread started", threadId: t.threadId, threadUrl: t.url, reused: false };
     },
   };
 }
@@ -152,11 +152,11 @@ export const ACTIONS = {
       return { message: "Squashed and merged" };
     },
   },
-  "review-in-t3": { ...t3Action("Review in T3", reviewRequest, (item, ref) =>
+  "review-in-t3": { ...t3Action("Review in {editor}", reviewRequest, (item, ref) =>
     `Review the pull request ${prName(item, ref)} in depth. Read the diff with \`gh pr diff ${ref.number} -R ${ref.repo}\` and the existing discussion with \`gh pr view ${ref.number} -R ${ref.repo} --comments\`. Check correctness, edge cases, tests, and naming.\n\nReply with a list of draft review comments, each with the file and line it belongs to and the comment text, plus an overall verdict. Do not post anything to GitHub: no comments, no reviews, no approvals.`), primary: () => true },
-  "start-in-t3": { ...t3Action("Start in T3", (item, ctx) => ctx.ref.type === "jira", (item, ref) =>
+  "start-in-t3": { ...t3Action("Start in {editor}", (item, ctx) => ctx.ref.type === "jira", (item, ref) =>
     [`Implement Jira ticket ${ref.issue}: ${item.title}.`, item.url && `Ticket: ${item.url}`, item.note && `Note: ${item.note}`, "Create a new branch for the work first. Read the ticket with your Jira tools if you have them."].filter(Boolean).join("\n\n")), primary: () => true },
-  "address-comments": { ...t3Action("Address comments in T3", (item, ctx) => isPr(ctx), (item, ref) =>
+  "address-comments": { ...t3Action("Address comments in {editor}", (item, ctx) => isPr(ctx), (item, ref) =>
     `Address the review comments and failing checks on the pull request ${prName(item, ref)}. ${isGitHubPr(item, ref) ? `Read them with \`gh pr view ${ref.number} -R ${ref.repo} --comments\` and \`gh pr checks ${ref.number} -R ${ref.repo}\`.` : "Use the PR host's tools to read the discussion and the linked CI provider for build status and logs. For Bitbucket use TWG; Azure DevOps builds require Azure tools, not GitHub Actions."} ${item.nextStep ?? ""} ${item.note ?? ""} ${azureBuildUrl(item) ? `Build: ${azureBuildUrl(item)}.` : ""} Check out the PR branch, make the fixes, and push to that same branch. Do not merge the PR.`), primary: (item, ctx) => ctx.mine === true && item.kind === "code" },
   open: {
     label: (ref) => OPEN_LABEL[ref.type],
@@ -190,7 +190,7 @@ export const ACTIONS = {
     appliesTo: (item) => !!azureBuildUrl(item),
     href: azureBuildUrl,
   },
-  "move-to-t3": t3Action("Move to T3", () => true, (item) =>
+  "move-to-t3": t3Action("Move to {editor}", () => true, (item) =>
     [item.title, item.note, item.url, item.threadPrompt].filter(Boolean).join("\n\n")),
 };
 
@@ -200,7 +200,7 @@ export async function listActions(item, ctx) {
     if (!a.appliesTo(item, ctx)) continue;
     const needsConfirm = a.t3 ? !!(await a.confirm(item, ctx)).needsPath : !!a.confirm;
     const label = typeof a.label === "function" ? a.label(ctx.ref) : a.label;
-    list.push({ id, label: a.t3 ? label.replace(/T3/g, editorName()) : label, needsConfirm, ...(a.href && { href: a.href(item) }), primary: false });
+    list.push({ id, label: a.t3 ? label.replace("{editor}", editorName()) : label, needsConfirm, ...(a.href && { href: a.href(item) }), primary: false });
   }
   const first = list.find((x) => ACTIONS[x.id].primary?.(item, ctx));
   if (first) first.primary = true;
@@ -260,17 +260,18 @@ export function followUpPrompt(item, input, thread) {
   ].filter(Boolean).join("\n\n");
 }
 
-// "thread" continues the item's T3 thread when it has one; any other agent, or no thread, starts a new one.
+// "thread" continues the item's Orca session while its terminal is open; any other agent, a closed terminal, or no thread starts a new one.
 export async function followUp(item, ctx, input, deps = {}) {
   const thread = ctx.thread;
   const label = input.choice?.label ?? "your instructions";
-  if (input.agent === "thread" && thread?.url?.startsWith("t3-thread://")) {
+  if (input.agent === "thread" && (deps.isOrcaThread ?? isOrcaThread)(thread)) {
     try {
-      await (deps.sendMessage ?? sendMessage)({ threadId: thread.threadId, text: `${decisionText(input)}\n\n${PR_RULES}` });
+      await (deps.sendMessage ?? sendToSession)({ threadId: thread.threadId, text: `${decisionText(input)}\n\n${PR_RULES}` });
+      return { message: `Sent ${label} to the session`, threadId: thread.threadId, threadUrl: thread.url, reused: true };
     } catch (e) {
-      throw e instanceof T3Down ? new Error("T3 is not running; nothing was sent") : e;
+      if (e instanceof OrcaDown) throw new Error("Orca is not running; nothing was sent");
+      if (e.code !== "terminal_closed") throw e;
     }
-    return { message: `Sent ${label} to the thread`, threadId: thread.threadId, threadUrl: thread.url, reused: true };
   }
   const s = deps.settings ?? settings();
   const agent = input.agent === "claude" || input.agent === "codex" ? input.agent : null;
@@ -281,8 +282,8 @@ export async function followUp(item, ctx, input, deps = {}) {
   try {
     t = await (deps.createThread ?? launchTask)({ cwd, title: item.headline || item.title, prompt: followUpPrompt(item, input, thread), t3, escalationReason: item.escalationReason });
   } catch (e) {
-    throw e instanceof T3Down ? new Error("T3 is not running; thread not created") : e;
+    throw e instanceof OrcaDown ? new Error("Orca is not running; session not started") : e;
   }
   store.markSeen(seenId(item, ctx), { ...t, createdAt: new Date().toISOString() });
-  return { message: `Started a thread with ${label}`, threadId: t.threadId, threadUrl: t.url, reused: false };
+  return { message: `Started a session with ${label}`, threadId: t.threadId, threadUrl: t.url, reused: false };
 }
