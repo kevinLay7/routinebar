@@ -29,7 +29,8 @@ export function upsertRoutine(r) {
 }
 export const deleteRoutine = (id) => saveRoutines(routines().filter((r) => r.id !== id));
 
-export const seen = () => read(SEEN, {});
+// Records left from T3 point at threads this app can no longer open or message, so their items start over.
+export const seen = () => Object.fromEntries(Object.entries(read(SEEN, {})).filter(([, r]) => !r?.url?.startsWith("t3-thread://")));
 export function markSeen(id, record) {
   write(SEEN, { ...seen(), [id]: record });
 }
